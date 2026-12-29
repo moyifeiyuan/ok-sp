@@ -42,6 +42,7 @@ class Point:
     pin:str
     seq:int
     photo:str
+    access:str=''
     @property
     def kind(self):
         if self.item in CHESTS:return '宝箱'
@@ -74,7 +75,13 @@ class Atlas:
             self.db[key]=Point(key,row['item'],row['name'],str(row['map_id']),x,y,row['z'],
                     'surface','位置来自本机资料表，地标和兴趣点仅供查图。','',True,'',0,'')
         from point_import import load_points
-        for row in load_points(meta):
+        from safe_clues import lookup
+        from dataclasses import replace
+        points=load_points(meta)
+        from point_import import load_clues,load_access,ACCESS_LABELS
+        access=load_access() if points else {}
+        hints=load_clues() if points else {}
+        for row in points:
             ident=row['id']
             if not re.fullmatch('SP[0-9]{1,15}',ident) or ident in self.db:raise ValueError('点位编号冲突')
             item=row['item']
@@ -82,6 +89,12 @@ class Atlas:
             self.db[ident]=Point(ident,item,row['name'],row['zone'],row['x'],row['y'],None,'surface',
                  '地面参考点，未标明高度。' if not row['uncertain'] else '只供查图，未核准自动走位。','',
                  row['uncertain'],'',0,'')
+            if ident in access:
+                self.db[ident]=replace(self.db[ident],access=access[ident],note='点位备注提示'+ACCESS_LABELS[access[ident]]+'，需核对现场。')
+            if ident in hints and item=='chest_safe' and not row['uncertain']:
+                m=replace(self.db[ident],code=hints[ident])
+                clue=lookup(m,REV)
+                self.db[ident]=replace(m,note=clue['hint'] if clue else '本机点位表提供的游戏谜题提示，需核对现场。')
     def pin(self,x,y):
         if not self.available:raise ValueError('请先导入本机地图包')
         if type(x)!=int or type(y)!=int or not (0<=x<6144 and 0<=y<4096):raise ValueError('目标越界')

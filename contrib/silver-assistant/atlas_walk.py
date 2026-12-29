@@ -8,6 +8,8 @@ def remember(fix):
 def go(c,m,loc,limit=26,*,waypoint=False):
     if not m.walkable:raise Stop('该点不适合地面自动走位')
     if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('这个点已经处理或需要核验')
+    from field_runner import ready
+    ready(c)
     pos=loc.stable(c)
     remember(pos)
     d=pos.distance(m)

@@ -12,17 +12,41 @@ from atlas_guide import terrain,sort_penalty,pending_gate,bearings
 
 STATE=DATA/'宝箱巡查.json'
 FINAL={'已确认','操作待定','待核验'}
+# Retain the original four offsets. Cover faster and delayed rewards, too.
+RECEIPT_TIMES=(.45,1.05,1.75,2.4,3.1,3.9,4.55,5.2,5.85,6.5)
+
 class Blocked(Exception):pass
 class MissingPrompt(Blocked):pass
+class PuzzleBlocked(Stop):pass
+class Encounter(Stop):pass
 
 def checkpoint(report):
+    if report.get('mode')=='hunt':return write_json(DATA/'寻怪路线.json',report)
     write_json(DATA/'机关寻路.json' if report.get('mode')=='puzzle' else STATE,report)
 
 def eligible(m):return m.walkable and m.item in SIMPLE
-def validate(at,count,ids):
+def supported(m,safes):
+    if eligible(m):return True
+    if safes and m.item=='chest_safe' and m.code:
+        from safe_task import validate
+        try:validate(m)
+        except ValueError:return False
+        return True
+    return False
+
+def pool(at,ids,safes=False):
+    if ids:return [at.db[k] for k in ids if supported(at.db[k],safes)]
+    paired=[q for q in at.db.values() if q.item=='chest_safe' and q.walkable and q.code]
+    # An ordinary marker close to a known combination lock may refer to the
+    # same reward. Never count it twice or infer that it was already opened.
+    return [m for m in at.db.values() if ground_candidate(m) and supported(m,safes)
+        and (not eligible(m) or all(q.dist(m.x,m.y)>=12 for q in paired))]
+
+def validate(at,count,ids,safes=False):
+    if type(safes)!=bool:raise ValueError('锁箱选项必须为布尔值')
     if type(count)!=int or not 1<=count<=293:raise ValueError('巡查数量须为 1 至 293')
-    if type(ids)!=list or len(ids)>293 or any(type(k)!=str or k not in at.db or not eligible(at.db[k]) for k in ids):
-        raise ValueError('只能巡查已核实的地面基础、精工和珍藏宝箱')
+    if type(ids)!=list or len(ids)>293 or any(type(k)!=str or k not in at.db or not supported(at.db[k],safes) for k in ids):
+        raise ValueError('仅支持地面普通箱，启用锁箱后可加入有核实线索的游戏锁箱')
     if len(ids)!=len(set(ids)):raise ValueError('点位不能重复')
 
 def hud(a):
@@ -36,7 +60,8 @@ def position(c,old=None,*,walk_only=False):
         for _ in range(7):
             if exploring(a):break
             if hud(a):
-                if walk_only:raise Stop('寻路中遇敌，已停止。未攻击或触发机关')
+                if walk_only:raise Encounter('寻路中遇敌，已停止。未攻击或触发机关')
+                if old:paths.remember_encounter(old)
                 combat(c)
                 old=None
                 break
@@ -85,15 +110,31 @@ class Collision(Exception):
         self.goal=goal
         super().__init__(why)
 
+def planned(f,m,blocks):
+    line=paths.plan(f,m,blocks)
+    if line or not eligible(m):return line
+    # A collision on one face may cover the marker itself. A six-pixel
+    # offset is only a place to look for the prompt, never proof of arrival.
+    if not any(math.hypot(m.x-p['x'],m.y-p['y'])<18 for p in blocks):return []
+    offsets=[point(m.x+6*math.cos(k*math.pi/4),m.y+6*math.sin(k*math.pi/4)) for k in range(8)]
+    choices=[]
+    for q in sorted(offsets,key=f.distance):
+        if not (0<=q.x<6144 and 0<=q.y<4096):continue
+        if any(math.hypot(q.x-p['x'],q.y-p['y'])<p.get('radius',11) for p in blocks):continue
+        if f.distance(q)<50 and not paths.obstructed(f,[q],blocks):return [q]
+        detour=paths.plan(f,q,blocks)
+        if detour:choices.append(detour)
+    return min(choices,key=lambda line:paths.length(f,line),default=[])
+
 def itinerary(f,m,blocks):
     line=route(f,m)
-    if paths.obstructed(f,line,blocks):return paths.plan(f,m,blocks)
+    if paths.obstructed(f,line,blocks):return planned(f,m,blocks)
     # An approach might end before the target. Join long gaps using the grid.
     result=[]
     src=f
     for goal in line:
         if math.hypot(goal.x-src.x,goal.y-src.y)>80 or (len(line)==1 and f.distance(m)>50):
-            segment=paths.plan(src,goal,blocks)
+            segment=planned(src,goal,blocks) if goal==m else paths.plan(src,goal,blocks)
             if not segment:return []
             result.extend(segment)
         else:result.append(goal)
@@ -107,24 +148,54 @@ def continuing_side(report,f,m,blocks):
     if not isinstance(pts,list) or len(pts)>24:return []
     if any(type(p)!=list or len(p)!=2 or any(type(v) not in (int,float) for v in p)
            or not (0<=p[0]<6144 and 0<=p[1]<4096) or m.dist(*p)>85 for p in pts):return []
-    if m.dist(*pts[-1])>1 or f.distance(m)>85 or math.dist([f.x,f.y],pts[0])>58:return []
-    line=[point(*p) for p in pts[:-1]]+[m]
+    offset=report.get('alternate')=='绕过近处台阶'
+    if m.dist(*pts[-1])>(5.1 if offset else 1) or f.distance(m)>85 or math.dist([f.x,f.y],pts[0])>58:return []
+    line=[point(*p) for p in pts[:-1]]+[point(*pts[-1]) if offset else m]
     if paths.obstructed(f,line,blocks):return []
     return line
 
+def remembered(f,m,report,blocks):
+    import route_memory as memory
+    if (report.get('mode')!='hunt' or report.get('target_reroutes') or
+        f.count<16 or f.error>.8):return None,[]
+    r=memory.find(DATA/'成功绕行.json',[f.x,f.y],[m.x,m.y])
+    if not r:return None,[]
+    via=memory.pivots([f.x,f.y],r)
+    if not via:return None,[]
+    line=[point(*p) for p in via]+[m]
+    if paths.obstructed(f,line,blocks):return None,[]
+    return r,line
+
 def travel(c,m,f,report):
+    import route_memory as memory
     blocks=paths.failed()
-    line=continuing_side(report,f,m,blocks)
+    hint,line=remembered(f,m,report,blocks)
+    if hint:
+        c.log('尝试同向走通过的绕行点，逐步重新定位')
+        report['learned_routes']=report.get('learned_routes',0)+1
+    if not line:line=continuing_side(report,f,m,blocks)
     if not line:
         report.pop('remaining_side',None)
         line=itinerary(f,m,blocks)
     for attempt in range(report.get('target_reroutes',0),3):
         if not line:raise Blocked('没有可避开已知障碍的地面路线')
-        try:return follow(c,m,f,report,line)
+        learn=report.get('mode')=='hunt' and attempt>0
+        chain=[f] if learn else None
+        try:
+            if chain is None:
+                return follow(c,m,f,report,line,precise=True) if hint else follow(c,m,f,report,line)
+            end=follow(c,m,f,report,line,record=chain)
+            if all(p.count>=16 and p.error<=.8 for p in chain) and end.distance(m)<=5.6:
+                memory.store(DATA/'成功绕行.json',[[p.x,p.y] for p in chain],[m.x,m.y])
+            return end
         except Collision as e:
+            if hint:
+                memory.forget(DATA/'成功绕行.json',hint)
+                hint=None
             report.pop('remaining_side',None)
             f=e.f
-            blocks=paths.remember_wall(f,e.goal,m.id)
+            report.pop('leg',None)
+            blocks=paths.remember_wall(f,e.goal,m.id,target=m)
             report['collisions']=report.get('collisions',0)+1
             if attempt<2:
                 report['target_reroutes']=attempt+1
@@ -132,23 +203,52 @@ def travel(c,m,f,report):
             checkpoint(report)
             if attempt==2:raise Blocked('两次改道后仍受阻，跳过该点') from e
             c.log(f'{m.id} {e}，已记下障碍，重新寻路 {attempt+1}/2')
-            line=paths.plan(f,m,blocks)
+            line=planned(f,m,blocks)
     raise Blocked('超过绕行次数')
 
-def follow(c,m,f,report,line):
+def log_step(report,f,nxt,k,seconds,action):
+    # Opt-in per-map telemetry. No frames, account identifiers or input replay.
+    root=DATA/'寻路训练'
+    if not (root/'启用采样').is_file():return
+    try:
+        row=[report.get('target'),f.x,f.y,f.angle,nxt.x,nxt.y,k,round(seconds,3),action,
+             f.count,nxt.count,round(f.error,2),round(nxt.error,2)]
+        with (root/'steps.jsonl').open('a',encoding='utf8') as out:
+            out.write(json.dumps(row,ensure_ascii=False)+'\n')
+    except OSError:pass
+
+def looping(trace):
+    # Detect both repeated wall contact and A-B-A-B oscillations. A single
+    # return after sidestepping is not enough evidence to abandon a route.
+    if len(trace)<7:return False
+    recent=trace[-7:]
+    if all(math.dist(p,recent[0])<2.4 for p in recent):return True
+    return (math.dist(recent[0],recent[-1])<3 and
+            max(math.dist(p,recent[-1]) for p in recent)>5 and
+            all(math.dist(a,b)<3 for a,b in zip(recent,recent[2:])))
+
+def follow(c,m,f,report,line,*,record=None,precise=False):
     keys=['D','SD','S','SA','A','WA','W','WD']
     for idx,goal in enumerate(line):
         if report.get('remaining_side'):
             report['remaining_side']=[[p.x,p.y] for p in line[idx:]]
             checkpoint(report)
         last=goal==m
+        offset_goal=not last and idx==len(line)-1 and m.dist(goal.x,goal.y)<=6.1
         best=f.distance(goal)
         misses=0
-        trail=[]
+        trail=report.get('trail',[]) if report.get('leg')==[goal.x,goal.y] else []
+        report['leg']=[goal.x,goal.y]
+        if trail and math.dist(trail[-1],[f.x,f.y])>5:trail=[]
         for i in range(60):
             d=f.distance(goal)
-            if d<=(5.6 if last else 4.5 if 3299<goal.x<3313 else 9):break
-            if last and d<11.5 and eligible(m) and prompt(c.grab(),m):return f
+            if d<=(3.5 if offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last else 4.5 if 3299<goal.x<3313 else 9):break
+            if (last or offset_goal) and f.distance(m)<11.5 and eligible(m) and prompt(c.grab(),m):return f
+            if looping(trail):raise Collision(f,goal,'连续停滞或往返，停止重复尝试')
+            from field_runner import ready
+            if ready(c):
+                f=position(c,f,walk_only=True)
+                continue
             gap=f.distance(m)
             if 14<=gap<=55:report['approach']=[f.x,f.y]
             if last and d<12 and any(p==[round(f.x),round(f.y)] for p in trail[-4:-1]) and misses>=2:
@@ -161,11 +261,26 @@ def follow(c,m,f,report,line):
                 if d<16 and misses>=3:raise Collision(f,goal,'近处高差或障碍')
                 k=keys[(keys.index(k)+offset)%8]
                 sec=.74 if offset else min(sec,.77)
-            desc='短跳' if misses==1 and d>14 else '绕行' if misses else '前进'
+            # A low ledge at the last few pixels needs one jump too.
+            near_lip=last and eligible(m) and 7<=d<=14 and not report.get('lip_jump')
+            desc='短跳' if misses==1 and (d>14 or near_lip) else '绕行' if misses else '前进'
             c.log(f'{m.id} {f.x:.0f},{f.y:.0f} → {goal.x:.0f},{goal.y:.0f}  {desc} {k} 剩 {d:.0f}')
-            if desc=='短跳':step_over(c,k)
+            old=f
+            if desc=='短跳' and report.get('jump_unavailable'):desc='绕行'
+            if desc=='短跳':
+                if near_lip:
+                    report['lip_jump']=True
+                    checkpoint(report)
+                step_over(c,k)
             else:c.walk(k,sec)
-            f=position(c,f,walk_only=True) if report.get('mode')=='puzzle' else position(c,f)
+            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt') else position(c,f)
+            if desc=='短跳' and f.distance(old)<2:
+                info=Page(words(c.grab(),(640,90,1280,223),1.65))
+                if info.any('当前角色无法完成操作'):
+                    report['jump_unavailable']=True
+                    c.log('当前角色无法翻越，本轮不再尝试跳跃')
+            if record is not None:record.append(f)
+            log_step(report,old,f,k,sec if desc!='短跳' else .96,desc)
             report['steps']=report.get('steps',0)+1
             nd=f.distance(goal)
             trail.append([round(f.x),round(f.y)])
@@ -183,24 +298,70 @@ def prompt(a,m,zoom=1.6):
     return read_prompt(a[410:742,895:1470],m,zoom)
 def read_prompt(crop,m,zoom):
     if not eligible(m):return
+    found=key_prompt(crop,('开启宝箱','打开宝箱','开启'+m.name,'打开'+m.name),zoom)
+    if not found and m.id=='SP1874' and m.dist(2295,649)<2 and progress().get('SP3558')=='已确认':
+        from safe_task import paired
+        return paired(crop,zoom,opened=True)
+    return found
+
+def key_prompt(crop,labels,zoom,*,allow_distance=False):
     from client import ROOT
     q=Page(words(crop,(0,0,575,332),zoom))
     q.guard()
-    candidates=[w for w in q.items if w.s in ('开启宝箱','打开宝箱','开启'+m.name,'打开'+m.name) and w.score>=.7]
+    def label(w):
+        return re.sub(r'[0-9]{1,4}m$','',w.s) if allow_distance else w.s
+    candidates=[w for w in q.items if label(w) in labels and w.score>=.7]
     if len(candidates)!=1 or len([w for w in q.items if len(w.s)>1])!=1:return
     target=candidates[0]
     if not (165<=target.x<=270 and 46<=target.y<=266):return
     with np.load(ROOT/'chest_key.npz',allow_pickle=False) as t:
         if score(crop[target.y-24:target.y+24,19:84],t['key'])<.84:return
         if target.s=='开启宝箱' and score(crop[target.y-20:target.y+20,147:277],t['label'])<.78:return
-    return target.s,(target.x+895,target.y+410)
-def candidates(at,ids,done,f):
-    base=[at.db[k] for k in ids] if ids else sorted(at.db.values(),key=lambda p:p.dist(f.x,f.y))
-    result=[m for m in base if eligible(m) and done.get(m.id) not in FINAL and m.dist(f.x,f.y)<=720]
+    return label(target),(target.x+895,target.y+410)
+def estimates(at,options,done,f,*,ordered=False):
+    """Rank a bounded shortlist by walking cost, keeping explicit IDs in order."""
+    blocks=paths.failed()
+    result=[]
+    for m in options[:8]:
+        line=itinerary(f,m,blocks)
+        penalty=(400 if done.get(m.id)=='受阻' else 0)+sort_penalty(at,m,done)
+        row=dict(id=m.id,distance=round(f.distance(m),1),penalty=penalty,
+                 length=None,score=None,next=None)
+        if line:
+            length=paths.length(f,line)
+            grid=paths.cost_grid()
+            effort=sum(paths.segment_cost(a,b,grid) for a,b in zip([f]+line,line))
+            if math.isfinite(effort):
+                score=length+.12*(effort-length)+penalty
+                row.update(length=round(length,1),score=round(score,1),next=list(paths.xy(line[0])))
+        result.append(row)
+    if not ordered:
+        result.sort(key=lambda r:r['score'] if r['score'] is not None else math.inf)
+    return result
+
+def choose_target(at,options,done,f,d):
+    if d.get('phase') in ('寻路','核对交互'):
+        target=next((m for m in options if m.id==d.get('target')),None)
+        if target:return target
+    if d['ids']:return options[0]
+    for start in range(0,len(options),8):
+        rows=estimates(at,options[start:start+8],done,f)
+        if rows[0]['score'] is not None:
+            d['routes']=rows
+            return at.db[rows[0]['id']]
+    return None
+
+def ground_candidate(m):
+    return getattr(m,'access','') in ('','steps')
+
+def candidates(at,ids,done,f,safes=False):
+    result=[m for m in pool(at,ids,safes) if done.get(m.id) not in FINAL and m.dist(f.x,f.y)<=720]
     if not ids:
+        import felix_route
+        if not felix_route.calibrated():result=[m for m in result if m.id!=felix_route.ID]
         result.sort(key=lambda m:m.dist(f.x,f.y)+(400 if done.get(m.id)=='受阻' else 0)+sort_penalty(at,m,done))
     return result
-def resume_report(at,count,ids,ticket):
+def resume_report(at,count,ids,ticket,safes=False):
     d=json.loads(STATE.read_text('utf8')) if STATE.exists() else {}
     # A new count/selection must not silently bypass an unresolved prior press.
     states=progress()
@@ -210,14 +371,16 @@ def resume_report(at,count,ids,ticket):
     resolving=bool(d.get('pending'))
     if resolving:
         key=d['pending']
-        ensure(key in at.db and eligible(at.db[key]),'待核验的目标编号无效')
+        ensure(key in at.db and (eligible(at.db[key]) or (d.get('safes') is True and at.db[key].item=='chest_safe')),'待核验的目标编号无效')
         m=at.db[key]
         state=progress().get(key)
-        if state=='已确认':
+        if m.item=='chest_safe' and state=='已确认':
+            settle_safe(m,d)
+        elif state=='已确认':
             if key not in d['opened']:d['opened'].append(key)
             d['pending']=None
         elif state in ('操作待定','待核验'):
-            if not replay(m,d):
+            if m.item=='chest_safe' or not replay(m,d):
                 mark(key,'待核验')
                 d['skipped'][key]='缺少稳定回执，不重试'
                 d.setdefault('uncertain',[]).append(key)
@@ -228,9 +391,9 @@ def resume_report(at,count,ids,ticket):
         else:
             d['pending']=None
         write_json(STATE,d)
-    resume=d.get('goal')==count and d.get('ids')==ids and (resolving or d.get('phase') in ('寻路','核对交互','核对奖励','已确认','暂停'))
+    resume=d.get('safes',False)==safes and d.get('goal')==count and d.get('ids')==ids and (resolving or d.get('phase') in ('寻路','核对交互','核对奖励','已确认','暂停'))
     if not resume and d.get('ticket')!=ticket:
-        d=dict(goal=count,ids=ids,opened=[],skipped={},phase='找箱',target='',uncertain=[],reroutes=0)
+        d=dict(goal=count,ids=ids,safes=safes,opened=[],skipped={},phase='找箱',target='',uncertain=[],reroutes=0)
     d['ticket']=ticket
     d.setdefault('uncertain',[])
     write_json(STATE,d)
@@ -245,7 +408,9 @@ def replay(m,d):
             right,prompt_crop=z['right'],z['prompt']
     except (OSError,EOFError,ValueError,KeyError,TypeError,zipfile.BadZipFile):
         return False
-    if right.shape!=(4,545,377,3) or prompt_crop.shape!=(4,332,575,3):return False
+    count=right.shape[0] if right.ndim==4 else 0
+    if count not in (4,len(RECEIPT_TIMES)) or right.dtype!=np.uint8 or prompt_crop.dtype!=np.uint8:return False
+    if right.shape!=(count,545,377,3) or prompt_crop.shape!=(count,332,575,3):return False
     frames=[]
     for a,b in zip(right,prompt_crop):
         frame=np.zeros((1080,1920,3),np.uint8)
@@ -258,27 +423,126 @@ def replay(m,d):
 
 def budget(d):
     return d['goal']-len(d['opened'])-len(d.get('uncertain',[]))
-def collect(c,at,count,ids,ticket):
-    validate(at,count,ids)
+def settle_safe(m,d):
+    log=DATA/'开箱记录.json'
+    receipts=json.loads(log.read_text('utf8')) if log.is_file() else {}
+    row=receipts.get(m.id,{})
+    evidence={k:v for k,v in row.items() if type(v)==int and v>0 and k!='at'}
+    ensure(d.get('pending')==m.id and progress().get(m.id)=='已确认' and
+           row.get('ticket')==d.get('ticket') and len(evidence)>=2,'锁箱奖励与本轮操作不匹配')
+    if m.id not in d['opened']:d['opened'].append(m.id)
+    if m.id=='SP3556' and len(d['opened'])<d['goal'] and (DATA/'仓库出口.npz').is_file():
+        d['return_room']=[m.id,d['ticket']]
+    if m.id=='SP3259' and len(d['opened'])<d['goal']:
+        import felix_route
+        state=felix_route.state()
+        if state.get('ticket')==d['ticket'] and state.get('stage')=='已到走廊':
+            d['corridor_job']=d['ticket']
+        else:
+            d['corridor_unknown']=True
+    if m.id=='SP3558' and len(d['opened'])<d['goal']:
+        import loft_task
+        state=loft_task.read()
+        if state.get('ticket')==d['ticket'] and state.get('phase')=='已入阁楼':
+            d['loft_job']=d['ticket']
+    d.setdefault('receipts',{})[m.id]=evidence
+    d.update(pending=None,phase='达到目标' if len(d['opened'])>=d['goal'] else '已确认')
+    write_json(STATE,d)
+
+def collect_safe(c,at,m,d):
+    import safe_task
+    def before():
+        ensure(budget(d)>0 and not d.get('pending'),'巡查额度不足或存在待核验交互')
+        d.update(phase='核对奖励',pending=m.id,pending_at=time.time())
+        write_json(STATE,d)
+    try:safe_task.run(c,at,m,d['ticket'],before=before)
+    except PuzzleBlocked as e:
+        if d.get('pending'):raise
+        raise Blocked(str(e)) from e
+    if not d.get('pending'):raise Blocked('未核实唯一锁箱提示')
+    settle_safe(m,d)
+
+def resume_position(c,at,d):
+    import indoor_lock
+    if d.get('corridor_unknown'):raise Stop('走廊锁箱已核实，缺少同一任务的入口记录，暂停后续移动')
+    if d.get('corridor_job'):
+        import felix_route
+        ensure(felix_route.ID in d['opened'] and d.get('safes'),'本轮未确认走廊锁箱')
+        f=felix_route.leave(c,d['corridor_job'])
+        d.pop('corridor_job')
+        d.update(last=[f.x,f.y])
+        write_json(STATE,d)
+        return f
+    if d.get('return_room'):
+        ident,job=d['return_room']
+        ensure(ident in d['opened'] and d.get('safes') and ident=='SP3556','仓库出口记录没有对应的开箱')
+        f=indoor_lock.leave(c,at.db[ident],job)
+        d.pop('return_room')
+        d.update(last=[f.x,f.y])
+        write_json(STATE,d)
+        return f
+    if d.get('loft_job'):
+        import loft_task
+        ensure('SP3558' in d['opened'] and d.get('safes'),'本轮未确认阁楼锁箱')
+        companion=at.db.get('SP1874')
+        f=position(c,walk_only=True)
+        if (not d['ids'] or 'SP1874' in d['ids']) and companion and eligible(companion) and (
+                companion.id not in d['skipped'] and progress().get(companion.id) not in FINAL and
+                f.distance(companion)<11.5 and prompt(c.grab(),companion)):
+            ensure(budget(d)>0,'巡查额度已满')
+            d.update(target=companion.id,phase='核对交互',last=[f.x,f.y])
+            write_json(STATE,d)
+            try:verify_chest(c,companion,f,d)
+            except MissingPrompt:d['skipped'][companion.id]='相邻普通箱提示变化'
+            if not budget(d):return f
+            f=position(c,walk_only=True)
+        f=loft_task.leave(c,f,d['loft_job'])
+        d.pop('loft_job')
+        d.update(last=[f.x,f.y])
+        write_json(STATE,d)
+        return f
+    return position(c)
+
+def collect(c,at,count,ids,ticket,*,safes=False):
+    validate(at,count,ids,safes)
     c.begin()
-    d=resume_report(at,count,ids,ticket)
+    d=resume_report(at,count,ids,ticket,safes)
     if d.get('phase')=='待核验':raise Stop('上次开箱回执不明确，未继续巡查')
     if budget(d)>0:
         if not exploring(c.grab()):
             if hud(c.grab()):combat(c)
             else:return_to_field(c)
-        f=position(c)
+        try:f=resume_position(c,at,d)
+        except Stop as exc:
+            import indoor_lock
+            m=at.db.get(d.get('target'))
+            if (str(exc)!=indoor_lock.NO_FIX or d.get('phase')!='寻路' or not safes or not m or
+                d.get('pending') or not indoor_lock.entry(m) or progress().get(m.id) in FINAL):raise
+            collect_safe(c,at,m,d)
+            if budget(d)>0:f=resume_position(c,at,d)
     for _ in range(len(at.db)):
         if budget(d)<=0:break
-        options=[m for m in candidates(at,ids,progress(),f) if m.id not in d['skipped'] and m.id not in d['opened']]
+        if d.get('stalls',0)>=4:
+            c.log('连续四个点位受阻，停止扩大搜索范围')
+            break
+        done=progress()
+        options=[m for m in candidates(at,ids,done,f,safes) if m.id not in d['skipped'] and m.id not in d['opened']]
         if not options:break
-        m=next((p for p in options if p.id==d['target'] and d['phase'] in ('寻路','核对交互')),options[0])
+        m=choose_target(at,options,done,f,d)
+        if m is None:
+            c.log('附近没有可避开受阻路段的路线，保留目标下次再试')
+            break
         if d.get('target')!=m.id:
             d.pop('remaining_side',None)
-            d.update(approach=None,alternate=None,target_reroutes=0)
+            d.update(approach=None,alternate=None,target_reroutes=0,lip_jump=False,leg=None,trail=[])
         d.update(target=m.id,phase='寻路',last=[f.x,f.y],terrain=terrain(at,m))
         write_json(STATE,d)
         try:
+            if safes and m.item=='chest_safe':
+                collect_safe(c,at,m,d)
+                d['stalls']=0
+                if budget(d)>0:f=resume_position(c,at,d)
+                continue
             f=travel(c,m,f,d)
             d.pop('remaining_side',None)
             ensure(progress().get(m.id) not in FINAL,'巡查期间目标已被标记，不操作')
@@ -289,6 +553,7 @@ def collect(c,at,count,ids,ticket):
             except MissingPrompt:
                 f=retry_entrance(c,at,m,f,d)
                 verify_chest(c,m,f,d)
+            d['stalls']=0
             if budget(d)>0:f=position(c)
         except Blocked as e:
             d.pop('remaining_side',None)
@@ -298,6 +563,7 @@ def collect(c,at,count,ids,ticket):
             if gate and gate not in why:why+='，请核对附近机关 '+gate
             elif d['terrain']['other_heights']:why+='，附近存在高度差'
             d['skipped'][m.id]=why
+            d['stalls']=d.get('stalls',0)+1
             c.log(m.id+' '+why)
             write_json(STATE,d)
             f=position(c)
@@ -305,13 +571,39 @@ def collect(c,at,count,ids,ticket):
     write_json(STATE,d)
     return f"已核实 {len(d['opened'])}/{count}，跳过 {len(d['skipped'])} 个，待核验 {len(d['uncertain'])} 个。"+' '.join(d['opened'])
 
+def ledge_direction(f,m,blocks):
+    if not 5.6<f.distance(m)<=10:return None
+    options=[]
+    for i,k in enumerate(('D','SD','S','SA','A','WA','W','WD')):
+        a=math.radians(f.angle)+i*math.pi/4
+        dst=point(f.x+11*math.cos(a),f.y+11*math.sin(a))
+        if dst.distance(m)>8 or paths.obstructed(f,[dst],blocks):continue
+        options.append((dst.distance(m),k))
+    return min(options)[1] if options else None
+
+def flank(f,m,key,blocks):
+    angle=math.radians(f.angle)+('D','SD','S','SA','A','WA','W','WD').index(key)*math.pi/4
+    dx,dy=math.cos(angle),math.sin(angle)
+    choices=[]
+    for sign in (-1,1):
+        sx,sy=-dy*sign,dx*sign
+        side=point(f.x+sx*12,f.y+sy*12)
+        turn=point(side.x+dx*10,side.y+dy*10)
+        end=point(m.x+sx*5,m.y+sy*5)
+        line=[side,turn,end]
+        if any(not (0<=p.x<6144 and 0<=p.y<4096) for p in line):continue
+        if paths.obstructed(f,line,blocks):continue
+        score=sum(paths.segment_cost(a,b,paths.cost_grid()) for a,b in zip([f]+line,line))
+        if math.isfinite(score):choices.append((score,line))
+    return min(choices,key=lambda p:p[0])[1] if choices else []
+
 def retry_entrance(c,at,m,f,d):
     h=d['terrain']
     gate=pending_gate(h,progress())
     if gate:raise Blocked('没有开箱提示，附近机关 '+gate+' 尚未核实')
     if d.get('alternate') or d.get('target_reroutes',0)>=2:
         raise Blocked('缺少 F 提示，本轮不再改道')
-    if f.distance(m)>10 or not (d.get('approach') or h['similar_heights']):
+    if f.distance(m)>10:
         raise Blocked('没有稳定的来向记录或已偏离目标')
     # Never move away from an actionable prompt, a conversation, or a selection menu.
     for _ in range(2):
@@ -323,7 +615,26 @@ def retry_entrance(c,at,m,f,d):
             raise Blocked('附近还有其他交互提示，未尝试绕行')
         c.hold(.18)
     f=position(c,f)
-    line,origin=paths.alternate(f,m,d.get('approach'),bearings(at,m,h),paths.failed())
+    blocks=paths.failed()
+    key=ledge_direction(f,m,blocks)
+    if key and not d.get('lip_jump') and not d.get('jump_unavailable'):
+        from field_runner import ready
+        if ready(c):raise Blocked('跑图角色刚切换，需重新核对附近交互')
+        d.update(lip_jump=True,phase='寻路')
+        checkpoint(d)
+        c.log(m.id+' 未见交互，向可通行一侧短跳后重新核对')
+        old=f
+        step_over(c,key)
+        f=position(c,f,walk_only=True)
+        d.update(steps=d.get('steps',0)+1,last=[f.x,f.y],phase='核对交互')
+        checkpoint(d)
+        if f.distance(m)>=12:raise Blocked('短跳后已离开交互范围')
+        if f.distance(old)>1.6 or prompt(c.grab(),m):return f
+        line,origin=flank(f,m,key,blocks),'绕过近处台阶'
+    else:
+        if not (d.get('approach') or h['similar_heights']):
+            raise Blocked('没有稳定的来向记录')
+        line,origin=paths.alternate(f,m,d.get('approach'),bearings(at,m,h),blocks)
     if not line:raise Blocked('未找到其他可尝试的接近方向')
     d['remaining_side']=[[p.x,p.y] for p in line]
     d['alternate']=origin
@@ -342,10 +653,16 @@ def retry_entrance(c,at,m,f,d):
     write_json(STATE,d)
     return f
 
-def opening(c,m,f):
-    ensure(f.distance(m)<12 and progress().get(m.id) not in FINAL,'宝箱状态有变化')
+def opening(c,m,f,*,detect=None,room=False):
+    read=detect or prompt
+    if room:
+        from indoor_lock import near
+        ensure(f is None and m.item=='chest_safe' and detect is not None,'室内目标不正确')
+        near(c,m)
+    else:ensure(f.distance(m)<12,'目标不在附近')
+    ensure(progress().get(m.id) not in FINAL,'宝箱状态有变化')
     a=c.grab()
-    first=prompt(a,m)
+    first=read(a,m)
     if not first:return False
     for _ in range(12):
         if not icon_rows(a):break
@@ -356,11 +673,12 @@ def opening(c,m,f):
     p.guard()
     ensure(not p.any('是否','消耗','钥匙','花费','领取','交谈','确认','兑换','已获得','解锁','需要支付','打开商店'),'存在其他交互提示')
     b=c.grab()
-    second=prompt(b,m,2.3)
+    second=read(b,m,2.3)
     if not second or first[0]!=second[0] or math.dist(first[1],second[1])>4:return False
-    f=position(c,f)
+    if room:near(c,m)
+    else:f=position(c,f,walk_only=True) if detect else position(c,f)
     fresh=c.grab()
-    if f.distance(m)>=12 or not exploring(fresh):return False
+    if (not room and f.distance(m)>=12) or not exploring(fresh):return False
     x,y=second[1]
     if not same_spot(b,fresh,(x,y),47,13) or not same_spot(b,fresh,(945,y),15,15):return False
     return True
@@ -374,9 +692,14 @@ def verify_chest(c,m,f,d):
     c.tap('F')
     frames=[]
     start=time.monotonic()
-    for t in (1.75,2.4,3.1,3.9):
-        c.hold(max(t-(time.monotonic()-start),0))
-        frames.append(c.grab())
+    for t in RECEIPT_TIMES:
+        # Do not read the same frame twice while catching up after a slow grab.
+        c.hold(max(t-(time.monotonic()-start),.23))
+        a=c.grab()
+        frame=np.zeros((1080,1920,3),np.uint8)
+        frame[263:808,1540:1917]=a[263:808,1540:1917]
+        frame[410:742,895:1470]=a[410:742,895:1470]
+        frames.append(frame)
     folder=DATA/'开箱凭据'
     folder.mkdir(exist_ok=True,parents=True)
     cache=tempfile.NamedTemporaryFile(dir=folder,delete=False)
@@ -400,6 +723,22 @@ def icon_rows(a):
             _,conf,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(strip,t,cv2.TM_CCOEFF_NORMED))
             if conf>.76:found[name]=y+265+t.shape[0]//2
     return found
+def crystal_quantity(a,y):
+    # Read the whole bright quantity, including any trailing digits. Only
+    # used for a named crystal row aligned above a recognised coin icon.
+    stripe=a[y-11:y+11,1779:1890,0]
+    columns=np.flatnonzero(stripe.max(0)>205)
+    if not len(columns) or columns[0]>12 or columns[-1]>95:return None
+    box=(1779+int(columns[0])-5,y-11,1779+int(columns[-1])+7,y+11)
+    votes=[]
+    for scale in (2.6,3.,3.5,4.):
+        parts=words(a,box,scale)
+        if len(parts)!=1:continue
+        match=re.fullmatch(r'[xX×]([1-9][0-9]{0,5})',parts[0].s)
+        if match:votes.append(int(match[1]))
+    if len(set(votes))>1:return -1
+    return votes[0] if len(votes)>=2 else None
+
 def toast(a):
     icons=icon_rows(a)
     q=Page(words(a,(1540,265,1916,802),1.75))
@@ -410,6 +749,9 @@ def toast(a):
         rows[y]=rows.get(y,'')+w.s
     result={}
     for y,line in sorted(rows.items()):
+        if line in ('反应釜晶体','反应金晶体') and 35<icons.get('盎司',0)-y<51:
+            amount=crystal_quantity(a,y)
+            if amount is not None:result['晶体']=amount
         qty=re.search(r'[xX×](\d{1,6})$',line)
         if qty:
             n=int(qty[1])
@@ -419,6 +761,10 @@ def toast(a):
                 if any(text in line for text in names) and n>0:result[k]=n
     if '晶体' in icons and '盎司' in icons and '声望' in icons and 35<icons['盎司']-icons['晶体']<51 and icons['声望']-icons['盎司']>35:
         result['图标组合']=1
+    # A blank list is different from a row whose numbers were unreadable.
+    if not icons and not result and not any(w.x>=1630 and w.y<760 for w in q.items):
+        result['无奖励栏']=1
+    elif icons and not result:result['图标仍在']=1
     return result
 def proof(frames):
     # A matching layout identifies the page, never a second quantity.
@@ -426,8 +772,15 @@ def proof(frames):
     seen={}
     observations=[]
     best=None
+    ended=False
     for a in frames:
         data=toast(a)
+        # Never stitch two bursts into a receipt when a list disappeared.
+        if data.get('无奖励栏'):
+            if seen:ended=True
+            continue
+        if not data:continue
+        if ended:return None
         quantities={k:data[k] for k in ('晶体','盎司','声望') if k in data}
         if any(type(v)!=int or v<=0 or seen.get(k,v)!=v for k,v in quantities.items()):
             return None
@@ -482,4 +835,4 @@ def approach_puzzle(c,at,m,ticket):
         if progress().get(m.id) not in FINAL:mark(m.id,'受阻')
         d.update(phase='受阻',reason=str(e))
         checkpoint(d)
-        raise Stop(str(e)) from e
+        raise PuzzleBlocked(str(e)) from e

@@ -3,6 +3,18 @@ import sys
 from client import ROOT,Stop,cv2,threading,time,gui,matches,open_game_window,rect,down,con,win32process,permission_issue
 
 class WindowFrames:
+    _sampler=None
+
+    def subscribe(self,sampler):
+        """One bounded game-window crop sampler. Do no OCR or disk I/O under the lock."""
+        with self.lock:
+            if self._sampler is not None:raise Stop('已有窗口采样任务')
+            self._sampler=sampler
+
+    def unsubscribe(self,sampler):
+        with self.lock:
+            if self._sampler is sampler:self._sampler=None
+
     def __init__(self, hwnd, size):
         lib=str(ROOT/'capture_lib')
         if lib not in sys.path: sys.path.append(lib)
@@ -31,6 +43,8 @@ class WindowFrames:
                 if self.stamp is not None and frame.timespan<=self.stamp: return
                 self.stamp=frame.timespan
                 self.serial+=1
+                if self._sampler is not None:
+                    self._sampler(frame.frame_buffer,time.monotonic())
                 if self.image is None:
                     self.image=frame.frame_buffer.copy()
                 self.ready.set()

@@ -56,7 +56,8 @@ def display(w,lines):
 class App:
     def __init__(self,r):
         self.r=r
-        r.title('白银之城助手 2.3   /   任务中心')
+        from silver_api import VERSION
+        r.title(f'白银之城助手 {VERSION}   /   任务中心')
         r.geometry(f'{min(r.winfo_screenwidth()-42,1260)}x{min(r.winfo_screenheight()-100,867)}')
         r.minsize(1100,700)
         r.configure(bg=BG)
@@ -115,9 +116,9 @@ class App:
     def map_tab(self,page):
         line=row(page)
         self.keys=list(self.at.layers)
-        self.layer=choice(line,[v[0] for v in self.at.layers.values()],20,self.new_layer)
+        self.layer=choice(line,[v[0] for v in self.at.layers.values()],17,self.new_layer)
         self.zone=choice(line,['全部']+sorted({m.zone for m in self.at.db.values()}),9,self.reload)
-        self.kind=choice(line,['全部','宝箱','普通箱','解谜','密码','图钉','其他']+sorted({self.at.types[k] for k in PUZZLES|CHESTS}),15,self.reload)
+        self.kind=choice(line,['全部','宝箱','普通箱','解谜','密码','图钉','其他']+sorted({self.at.types[k] for k in PUZZLES|CHESTS}),13,self.reload)
         self.kind.current(0)
         self.query=ttk.Entry(line,width=11)
         self.query.pack(side='left',padx=3)
@@ -142,9 +143,14 @@ class App:
         button(bottom,'清除此标记',lambda:self.setmark(''))
         button(bottom,'导出',lambda:self.transfer(False),side='right')
         button(bottom,'导入',lambda:self.transfer(True),side='right')
+        self.gatebar=ttk.Frame(page)
+        label(self.gatebar,'SP3555   ·   新底图尚缺现场标定，仅支持走近。',foreground=TEAL)
+        button(self.gatebar,'核对电门视角',lambda:self.run('gateview'))
+        button(self.gatebar,'尝试水平对准',lambda:self.run('gateaim'))
         self.detail=tk.StringVar()
-        tk.Label(page,textvariable=self.detail,bg='white',fg=INK,anchor='w',justify='left',height=3,padx=12,pady=6,
-                 wraplength=1030).pack(side='bottom',fill='x',pady=4)
+        self.detailbar=tk.Label(page,textvariable=self.detail,bg='white',fg=INK,anchor='w',justify='left',height=3,padx=12,pady=6,
+                 wraplength=1030)
+        self.detailbar.pack(side='bottom',fill='x',pady=4)
         side=ttk.Frame(page,width=438)
         side.pack(side='right',fill='y',padx=(10,0))
         self.count=tk.StringVar()
@@ -164,6 +170,7 @@ class App:
         self.loc=tk.StringVar()
         label(meta,textvariable=self.loc,foreground=TEAL)
         button(meta,'点位指引',self.guide,side='right')
+        button(meta,'试解锁箱',lambda:self.run('safe'),side='right')
         button(meta,'机关寻路',lambda:self.run('puzzle'),side='right')
         button(meta,'全图',self.fit,side='right')
         button(meta,'导入点位',self.import_points,side='right')
@@ -236,6 +243,9 @@ class App:
         self.redraw()
     def describe(self):
         m=self.selected
+        if m and m.id=='SP3555' and m.photo:
+            self.gatebar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.gatebar.pack_forget()
         if not m:
             self.detail.set('没有符合条件的点位，试试重置筛选或更换楼层。')
             return
@@ -251,6 +261,8 @@ class App:
         if is_puzzle(m):
             guide=details(self.at,m,self.done)
             hint=(m.note.replace('\n',' ') or guide['guide'])+'   ·   '+guide['method']+'，不自动完成'
+            if m.item=='chest_safe' and m.code:
+                hint=guide['guide']+'   ·   试解锁箱为实验功能，须在现场识别转盘和奖励。'
         if m.item in SIMPLE and m.walkable:
             h=terrain(self.at,m)
             if h['adjacent_gates']:hint='邻近电门或电网 '+ '、'.join(h['adjacent_gates'])+'，关联未确认。'+hint
@@ -445,7 +457,7 @@ class App:
             var=tk.StringVar(value=str(self.levels.get(name,0)))
             self.boxes[name]=var
             ttk.Entry(left,width=4,textvariable=var).grid(row=i%10,column=col+2,padx=(0,18))
-        ttk.Label(left,text='请先填写当前角色等级，未拥有的角色保持 0。\n每次修改后点「应用等级并保存」。',foreground=MUTED
+        ttk.Label(left,text='初始等级来自本机编队页，部分名字按头像判断，请核对。\n每次修改后点「应用等级并保存」。',foreground=MUTED
             ).grid(row=10,columnspan=6,sticky='w',pady=16)
         self.advice=textpane(page)
     def save_levels(self):
@@ -579,11 +591,21 @@ class App:
             if op=='liquid' and not can_hold(self.selected):raise Stop('仅用于地面普通箱、电门、电网、墙壁游戏和失控电胞')
             if op=='chest' and self.selected.item not in SIMPLE:raise Stop('选基础、精工或珍藏宝箱后再试')
             if progress().get(self.selected.id) in ('操作待定','待核验','已确认'):raise Stop('请先检查进度，不会重复执行')
-        if op=='puzzle':
+        if op in ('gateview','gateaim'):
+            from gate_view import validate as validate_gate,local_image
+            if not self.selected:raise Stop('请选择 SP3555')
+            validate_gate(self.selected)
+            local_image()
+            if op=='gateaim' and progress().get(self.selected.id) in ('操作待定','待核验','已确认'):
+                raise Stop('已处理或需要核验')
+        if op in ('safe','puzzle'):
             from atlas_guide import is_puzzle
             m=self.selected
             if not m or not is_puzzle(m) or not m.walkable:raise Stop('请选择已核实的地面机关或游戏锁箱')
             if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('已处理或需要核实')
+            if op=='safe':
+                from safe_task import validate as validate_safe
+                validate_safe(m)
             if self.path:raise Stop('机关寻路自动选择路径。自定义途经点请用「走到附近」')
         if op=='book' and not (ROOT/'ordinary.npz').is_file():raise Stop('请先标定普通经验材料')
         self.status.set('准备后台任务…  请保持鼠标不动')
@@ -592,8 +614,8 @@ class App:
             if not any(p.item in SIMPLE and p.walkable for p in self.at.db.values()):raise Stop('当前地图没有可巡查的宝箱点位，未发送输入')
             n=self.chestcount.get()
             if not n.isdigit() or not 1<=int(n)<=293:raise Stop('开箱数量上限为 1 到 293')
-            self.job=launch(op,'',[int(n),[]])
-        elif op=='puzzle':self.job=launch(op,self.selected.id,[])
+            self.job=launch(op,'',[int(n),[],self.safes.get()])
+        elif op in ('puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
         elif op=='train':
             if not self.goal.get().isdigit() or not 1<=int(self.goal.get())<=99 or self.who.get() not in self.levels:
                 raise Stop('请指定已拥有角色及目标等级')

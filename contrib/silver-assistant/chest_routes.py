@@ -22,22 +22,45 @@ def failed(now=None):
     data=json.loads(WALLS.read_text('utf8'))
     return [p for p in data if 0<=t-p['at']<TTL][-80:]
 
-def remember_wall(f,goal,ident):
+def remember_wall(f,goal,ident,*,target=None):
     x,y=wall(f,goal)
+    radius=11
+    # Avoid deleting the goal itself from the graph after failing on one side.
+    if target is not None and math.hypot(target.x-x,target.y-y)<19 and f.distance(target)>8:
+        dist=max(1,f.distance(goal))
+        x,y=round(f.x+(goal.x-f.x)*3/dist),round(f.y+(goal.y-f.y)*3/dist)
+        radius=max(3,min(9,int(math.hypot(target.x-x,target.y-y))-6))
     rows=failed()
     if not any(math.hypot(x-p['x'],y-p['y'])<7 for p in rows):
-        rows.append(dict(x=x,y=y,at=time.time(),id=ident))
+        rows.append(dict(x=x,y=y,at=time.time(),id=ident,radius=radius))
         write_json(WALLS,rows[-80:])
     return rows
+
+def remember_encounter(f):
+    rows=failed()
+    if any(p.get('kind')=='fight' and math.hypot(f.x-p['x'],f.y-p['y'])<18 for p in rows):return
+    rows.append(dict(x=round(f.x),y=round(f.y),at=time.time(),kind='fight',radius=25))
+    write_json(WALLS,rows[-80:])
 
 def distance_to_line(p,a,b):
     dx,dy=b.x-a.x,b.y-a.y
     k=max(0,min(1,((p['x']-a.x)*dx+(p['y']-a.y)*dy)/max(1,dx*dx+dy*dy)))
     return math.hypot(a.x+k*dx-p['x'],a.y+k*dy-p['y'])
 
+def crosses(p,a,b):
+    # A fix can drift into a remembered obstacle. Allow only an outward
+    # segment when already inside, never a shortcut through the centre.
+    dx,dy=a.x-p['x'],a.y-p['y']
+    radius=p.get('radius',11)
+    if p.get('kind')=='fight' and dx*dx+dy*dy<radius*radius:
+        return math.hypot(b.x-p['x'],b.y-p['y'])<math.hypot(dx,dy)
+    if dx*dx+dy*dy<radius*radius:
+        return dx*(b.x-a.x)+dy*(b.y-a.y)<0 or math.hypot(b.x-p['x'],b.y-p['y'])<radius
+    return distance_to_line(p,a,b)<radius
+
 def obstructed(f,route,blocks):
     for b in route:
-        if any(distance_to_line(p,f,b)<11 for p in blocks):return True
+        if any(crosses(p,f,b) for p in blocks):return True
         f=b
     return False
 
@@ -51,10 +74,22 @@ def cost_grid():
     b,g,r=cv2.split(cv2.resize(a,shape,interpolation=cv2.INTER_AREA).astype(np.float32))
     grey=cv2.cvtColor(a,cv2.COLOR_BGR2GRAY)
     edge=cv2.resize(cv2.Canny(grey,62,115),shape,interpolation=cv2.INTER_AREA)/255.
+    # Blue slate and copper roofs appear smooth and can be mistaken for roads.
+    # Reject isolated pixels and narrow strips. Keep this a soft cost so an
+    # approach or a street beneath an overhang is still reachable.
+    slate=(b>r+14)&(g>r+8)&(b>105)&(g>93)&(b<g+26)
+    slate=cv2.morphologyEx(slate.astype(np.uint8),cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
+    slate=cv2.dilate(slate,np.ones((3,3),np.uint8))
     roof=(r-g>30)&(r>115)
     trees=(g>b+17)&(g>=r-5)
     water=(b>r+13)&(g<84)
-    return 1.+np.minimum(3.,edge*9)+roof*6+trees*2.5+water*6+(r<38)*3
+    # Shallow ponds may be ochre. Give broad, smooth patches a soft
+    # penalty, leaving narrow strips (e.g. paving and bridges) usable.
+    ochre=(g-b>20)&(r-g>5)&(r-g<24)&(r<138)&(b<94)&(b>37)
+    # Opposite anchors keep the 2x2 opening aligned with the map.
+    pond=cv2.dilate(cv2.erode(ochre.astype(np.uint8),np.ones((2,2),np.uint8),anchor=(0,0)),
+                    np.ones((2,2),np.uint8),anchor=(1,1))
+    return 1.+np.minimum(3.,edge*9)+roof*6+slate*7+trees*1.4+water*6+pond*6+(r<38)*3
 
 def trace(cost,src,end):
     w,h=cost.shape[1],cost.shape[0]
@@ -81,10 +116,55 @@ def trace(cost,src,end):
             heapq.heappush(queue,(new+math.hypot(end[0]-nx,end[1]-ny),new,(nx,ny)))
     return []
 
+def length(f,line):
+    return sum(math.dist(xy(a),xy(b)) for a,b in zip([f]+line,line))
+
+def segment_cost(a,b,weights):
+    distance=math.dist(xy(a),xy(b))
+    samples=max(1,math.ceil(distance/(STEP/3)))
+    total=0.
+    for i in range(samples):
+        t=(i+.5)/samples
+        x=int((a.x+(b.x-a.x)*t)//STEP)
+        y=int((a.y+(b.y-a.y)*t)//STEP)
+        if not (0<=x<weights.shape[1] and 0<=y<weights.shape[0]):return math.inf
+        total+=float(weights[y,x])
+    return distance*total/samples
+
+def escape(f,m,blocks,weights):
+    # The obstruction estimate may cover the standing point. The grid can
+    # then point inward even though its own centre appears clear. Test a
+    # short outward step in world coordinates before running a fresh search.
+    candidates=[]
+    for i in range(16):
+        a=i*math.pi/8
+        for dist in (15,21,26):
+            q=node(f.x+dist*math.cos(a),f.y+dist*math.sin(a))
+            if any(math.hypot(q.x-p['x'],q.y-p['y'])<p.get('radius',11)+6 for p in blocks):continue
+            first=segment_cost(f,q,weights)
+            if not math.isfinite(first) or obstructed(f,[q],blocks):continue
+            candidates.append((first+q.distance(m),i,first,q))
+            break
+    best=math.inf
+    result=[]
+    for _,_,first,q in sorted(candidates)[:6]:
+        tail=grid_route(q,m,blocks,weights)
+        if not tail or obstructed(f,[q]+tail,blocks):continue
+        value=first+sum(segment_cost(a,b,weights) for a,b in zip([q]+tail,tail))
+        if value<best:result,best=[q]+tail,value
+    return result
+
 def plan(f,m,blocks):
     weights=cost_grid()
+    line=grid_route(f,m,blocks,weights)
+    if line or not any(p.get('kind')!='fight' and math.hypot(f.x-p['x'],f.y-p['y'])<p.get('radius',11) for p in blocks):
+        return line
+    return escape(f,m,blocks,weights)
+
+def grid_route(f,m,blocks,weights):
     def cell(p):return int(p.x//STEP),int(p.y//STEP)
     a,b=cell(f),cell(m)
+    if any(not (0<=x<weights.shape[1] and 0<=y<weights.shape[0]) for x,y in (a,b)):return []
     x0=max(0,min(a[0],b[0])-22)
     y0=max(0,min(a[1],b[1])-22)
     cost=weights[y0:max(a[1],b[1])+23,x0:max(a[0],b[0])+23].copy()
@@ -92,21 +172,32 @@ def plan(f,m,blocks):
     yy,xx=np.mgrid[:cost.shape[0],:cost.shape[1]]
     for p in blocks:
         dist=np.hypot((xx+x0+.5)*STEP-p['x'],(yy+y0+.5)*STEP-p['y'])
-        cost[dist<25]+=7
-        cost[dist<13]=np.inf
+        radius=p.get('radius',11)
+        cost[dist<radius+14]+=7
+        if p.get('kind')=='fight' and math.hypot(f.x-p['x'],f.y-p['y'])<radius:
+            cost+=np.maximum(0,radius-dist)
+        else:cost[dist<radius+2]=np.inf
     src=local(a)
     cost[src[1],src[0]]=1.
     pts=trace(cost,src,local(b))
     if not pts:return []
-    # Straighten short turns only when the proposed shortcut avoids all known obstructions.
+    # Compare a compressed edge with the original via the exact same
+    # map samples. A shortcut across a pond can erase the A* detour.
+    points=[node((x+x0+.5)*STEP,(y+y0+.5)*STEP) for x,y in pts]
+    points[0]=f
+    if len(points)==1:points.append(m)
+    else:points[-1]=m
+    cumulative=[0.]
+    for a,b in zip(points,points[1:]):
+        cumulative.append(cumulative[-1]+segment_cost(a,b,weights))
     route=[]
     start=f
     i=1
-    while i<len(pts):
+    while i<len(points):
         chosen=None
-        for k in range(min(i+3,len(pts)-1),i-1,-1):
-            x,y=pts[k]
-            nxt=node((x+x0+.5)*STEP,(y+y0+.5)*STEP)
+        for k in range(min(i+3,len(points)-1),i-1,-1):
+            nxt=points[k]
+            if k>i and segment_cost(start,nxt,weights)>1.10*(cumulative[k]-cumulative[i-1]):continue
             if not obstructed(start,[nxt],blocks):
                 chosen=(k,nxt)
                 break
@@ -114,8 +205,6 @@ def plan(f,m,blocks):
         k,start=chosen
         i=k+1
         route.append(start)
-    if route and route[-1].distance(m)<=7:route.pop()
-    route.append(m)
     if obstructed(f,route,blocks):return []
     return route
 

@@ -1,6 +1,6 @@
 """Local Python task queue. No open network socket on import."""
 import copy,json,threading,time,math
-from dataclasses import asdict
+from dataclasses import asdict,replace
 from atlas_store import Atlas,WORLD,DATA,progress,write_json,SIMPLE
 from party_plan import roster,plans,manual,explain,MODES,validate
 from atlas_job import launch,STATE,CANCEL,game
@@ -8,13 +8,13 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.3.1'
-TASKS={'Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','WolfSource':'wolves','Walk':'walk',
-       'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
+VERSION='2.8.3'
+TASKS={'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+       'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
-READ_ONLY={'Status','Map','Team','Locate'}
-KEYS={'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
-      'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids'},'Puzzle':{'id'},'Liquid':{'id','via'},
+READ_ONLY={'HuntProof','GateView','Status','Map','Team','Locate'}
+KEYS={'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+      'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
     if not value:raise ValueError(why)
@@ -25,13 +25,31 @@ def prepare(at,name,p):
     check(all(k in allowed for k in p),'不支持的参数')
     for k in ('commit','hide_done','route'):
         if k in p:check(type(p[k]) is bool,k+' 必须为布尔值')
+    if name=='HuntProof':
+        from wolf_hunt import valid_ticket
+        check(valid_ticket(p.get('ticket')),'请指定本次寻怪的凭据编号')
+    if name in ('GateView','GateAim'):
+        from gate_view import GATE,validate as validate_gate
+        check(type(p.get('id'))==str and p['id']==GATE and GATE in at.db,'只支持标定过的 SP3555 电门')
+        validate_gate(at.db[p['id']])
+        if name=='GateAim' and p.get('commit'):
+            check(progress().get(p['id']) not in ('已确认','操作待定','待核验'),'已处理或待核验')
     if name=='ChestRun':
         from chest_run import validate as validate_chests
-        validate_chests(at,p.get('count',3),p.get('ids',[]))
-    if name=='Puzzle':
+        validate_chests(at,p.get('count',3),p.get('ids',[]),p.get('safes',False))
+    if name=='Prism':
+        from prism_task import POINT,validate as validate_prism
+        check(p.get('id')==POINT and POINT in at.db,'暂只支持 SP2998 的调查和登台')
+        validate_prism(at.db[POINT])
+        if p.get('commit'):
+            check(progress().get(POINT) not in ('已确认','操作待定','待核验'),'已处理或待核验')
+    if name in ('Puzzle','Safe'):
         from atlas_guide import is_puzzle
         ident=p.get('id')
         check(type(ident)==str and ident in at.db and is_puzzle(at.db[ident]),'需要地图上的解谜点或游戏锁箱编号')
+        if name=='Safe':
+            from safe_task import validate as validate_safe
+            validate_safe(at.db[ident])
         if p.get('commit'):
             check(at.db[ident].walkable,'仅已核实的地面点支持寻路')
             check(progress().get(ident) not in ('已确认','操作待定','待核验'),'已处理或需要核验')
@@ -71,12 +89,20 @@ def get_json(path):
 def snapshot():
     g=game()
     return dict(version=VERSION,game=g.state,last_fix=get_json(WORLD/'上次定位.json'),last_task=get_json(STATE),
-                training=get_json(DATA/'厄什栗断点.json'),chests=get_json(WORLD/'宝箱巡查.json'),
-                puzzle=get_json(WORLD/'机关寻路.json'),
+                prism=get_json(WORLD/'光釜进度.json'),hunt=get_json(WORLD/'寻怪材料.json'),training=get_json(DATA/'厄什栗断点.json'),chests=get_json(WORLD/'宝箱巡查.json'),
+                puzzle=get_json(WORLD/'机关寻路.json'),safe=get_json(WORLD/'锁箱任务.json'),
                 completed=sum(s=='已确认' for s in progress().values()),tasks=list(TASKS))
 def process(at,name,p,cancel,control,notify):
     prepare(at,name,p)
     if name=='Status':return snapshot()
+    if name=='HuntProof':
+        from wolf_hunt import review,Job
+        ticket=p['ticket']
+        d=Job(ticket).data
+        expected=d.get('evidence')
+        drops,frames=review(ticket,expected)
+        return dict(ticket=ticket,read_only=True,linked=bool(expected and frames),frames=frames,drops=drops,
+                    stage='结束' if drops else '待核验',result='仅回放，未更新任务或背包' if drops else '缺少可复核的材料记录')
     if name=='Team':
         levels=validate(p['levels']) if 'levels' in p else roster()
         if 'team' in p:return dict(teams=[p['team']],advice=manual(levels,p['team']))
@@ -91,11 +117,28 @@ def process(at,name,p,cancel,control,notify):
         from atlas_guide import terrain
         return dict(available=at.available,revision=WORLD.name,total=len(rows),points=[dict(id=m.id,z=m.z,terrain=terrain(at,m) if m.kind in ('宝箱','解谜') else None,name=m.name,x=m.x,y=m.y,zone=m.zone,layer=m.floor,
              code=m.code,note=m.note,walkable=m.walkable,state=done.get(m.id,''),pin=m.pin,seq=m.seq) for m in rows[:p.get('limit',10)]])
-    if name=='Puzzle':
+    if name=='Prism':
+        from prism_task import POINT,validate as validate_prism
+        check(p.get('id')==POINT and POINT in at.db,'暂只支持 SP2998 的调查和登台')
+        validate_prism(at.db[POINT])
+        if p.get('commit'):
+            check(progress().get(POINT) not in ('已确认','操作待定','待核验'),'已处理或待核验')
+    if name in ('Puzzle','Safe'):
         from atlas_guide import details
         guide=details(at,at.db[p['id']],progress())
         if p.get('commit') is not True:
             data=dict(preview=True,task=name,action='未发送输入',puzzle=guide)
+            if name=='Safe':
+                guide.update(auto_solve=guide['can_walk'],action='实验性锁箱任务，缺少提示、转盘或奖励证据时停止' if guide['can_walk'] else '仅查图')
+                data.update(experimental=True,steps=['后台寻路','核实唯一保险箱提示','逐位识别转盘','核对奖励'],can_start=guide['can_walk'])
+            upper=name=='Safe' and p['id']=='SP3259'
+            if upper:
+                import felix_route as fr
+                ready=fr.calibrated()
+                data.update(steps=['街道钩索','核实登台','翻窗','室内门洞','核实保险箱','逐位转盘','核对奖励'],
+                    street_calibrated=ready,can_start=guide['can_walk'] and ready)
+                guide.update(auto_solve=data['can_start'])
+                if not ready:guide['action']='缺少本机街道标定，无法从街道自动登台'
             if guide['can_walk']:
                 from chest_run import point,itinerary
                 import chest_routes as paths
@@ -103,19 +146,38 @@ def process(at,name,p,cancel,control,notify):
                 x,y=last.get('x'),last.get('y')
                 if type(x) in (int,float) and type(y) in (int,float) and 0<=x<6144 and 0<=y<4096:
                     f,m=point(x,y),at.db[p['id']]
+                    if upper:
+                        m=replace(m,x=fr.GUIDE[0],y=fr.GUIDE[1])
+                        data['route_to']='街道起点'
                     d=f.distance(m)
                     path=itinerary(f,m,paths.failed()) if d<=720 else []
                     data['route']=dict(source='上次定位',at=last.get('at'),start=[x,y],distance=round(d,2),
                         within_range=d<=720,waypoints=[[q.x,q.y] for q in path])
             return data
+    if name=='Prism' and p.get('commit') is not True:
+        return dict(preview=True,task=name,action='未发送输入',target='SP2998',solved=False,
+                    steps=['抵达地面喷泉','调查','转向并对准钩索','核验登台'],scope='仅登台，不投掷或开箱')
+    if name=='Hunt' and p.get('commit') is not True:
+        return dict(preview=True,task=name,action='未发送输入',target='喷泉附近狼人',max_encounters=1,
+            steps=['沿街寻路','探查狼人','确认战斗','核实铁血爪牙'])
     if name=='ChestRun' and p.get('commit') is not True:
-        from chest_run import eligible,FINAL
+        from chest_run import pool,FINAL,candidates,estimates,point
         done=progress()
         ids=p.get('ids',[])
         scope=[at.db[k] for k in ids] if ids else [m for m in at.db.values() if m.kind=='宝箱']
-        available=[m for m in scope if eligible(m)]
-        return dict(preview=True,task=name,action='未发送输入',count=p.get('count',3),total=len(scope),supported=len(available),
+        safes=p.get('safes',False)
+        available=pool(at,ids,safes)
+        data=dict(preview=True,task=name,action='未发送输入',count=p.get('count',3),total=len(scope),supported=len(available),safes=sum(m.item=="chest_safe" for m in available),
                     excluded=len(scope)-len(available),unconfirmed=sum(done.get(m.id) not in FINAL for m in available))
+        last=get_json(WORLD/'上次定位.json') or {}
+        if isinstance(last,dict):
+            x,y=last.get('x'),last.get('y')
+            if type(x) in (int,float) and type(y) in (int,float) and 0<=x<6144 and 0<=y<4096:
+                f=point(x,y)
+                nearby=candidates(at,ids,done,f,safes)
+                data['route']=dict(source='上次定位',at=last.get('at'),start=[x,y],
+                    nearby=len(nearby),choices=estimates(at,nearby,done,f,ordered=bool(ids)))
+        return data
     if name not in READ_ONLY:
         if p.get('commit') is not True:return dict(preview=True,task=name,target=p.get('id',p.get('character','')),action='未发送输入')
         if not control:raise PermissionError('此实例没有启用控制权限')
@@ -123,7 +185,9 @@ def process(at,name,p,cancel,control,notify):
     ident=p.get('id',p.get('character',''))
     args=[p['max_level']] if name=='Train' else p.get('via',[])
     if name=='Train' and p.get('allow_blue'):args.append(True)
-    if name=='ChestRun':args=[p.get('count',3),p.get('ids',[])]
+    if name=='ChestRun':
+        args=[p.get('count',3),p.get('ids',[])]
+        if p.get('safes'):args.append(True)
     ticket,h=launch(TASKS[name],ident,args)
     try:
         stopping=False
@@ -139,6 +203,19 @@ def process(at,name,p,cancel,control,notify):
     if data.get('stage') not in UNFINISHED and data.get('stage')!='结束':
         raise Stop(data.get('result','任务停止'))
     if data['stage'] in UNFINISHED:data['goal_met']=False
+    if name=='Prism':
+        obj=get_json(WORLD/'光釜进度.json') or {}
+        reached=(data['stage']=='结束' and obj.get('stage')=='到达阳台' and obj.get('ticket')==ticket)
+        data.update(goal_met=reached,solved=False,scope='仅登台')
+        if obj.get('ticket')==ticket:data['prism']=obj
+        if not reached and data['stage']=='结束':data['stage']='目标未达'
+    if name=='Hunt':
+        for key,file in [('hunt','寻怪材料.json'),('navigation','寻怪路线.json')]:
+            obj=get_json(WORLD/file) or {}
+            if obj.get('ticket')==ticket:data[key]=obj
+        hunt=data.get('hunt',{})
+        data['goal_met']=data['stage']=='结束' and hunt.get('phase')=='verified' and bool(hunt.get('drops'))
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='ChestRun':
         results=get_json(WORLD/'宝箱巡查.json') or {}
         if results.get('ticket')==ticket:
@@ -147,10 +224,25 @@ def process(at,name,p,cancel,control,notify):
             data['goal_met']=data['stage']=='结束' and results.get('phase')=='达到目标'
         else:data['goal_met']=False
         if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
-    if name=='Puzzle':
+    if name=='Prism':
+        from prism_task import POINT,validate as validate_prism
+        check(p.get('id')==POINT and POINT in at.db,'暂只支持 SP2998 的调查和登台')
+        validate_prism(at.db[POINT])
+        if p.get('commit'):
+            check(progress().get(POINT) not in ('已确认','操作待定','待核验'),'已处理或待核验')
+    if name in ('Puzzle','Safe'):
         data['puzzle']=details(at,at.db[p['id']],progress())
         result=get_json(WORLD/'机关寻路.json') or {}
         if result.get('ticket')==ticket:data['navigation']=result
+        if name=='Safe':
+            data['experimental']=True
+            latest=get_json(WORLD/'锁箱任务.json') or {}
+            if latest.get('ticket')==ticket:data['safe']=latest
+            data['goal_met']=data['stage']=='结束' and data.get('safe',{}).get('phase')=='奖励已核验'
+            if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
+    if name in ('GateView','GateAim'):
+        view=get_json(WORLD/'电门视角.json') or {}
+        if view.get('ticket')==ticket:data['gate']=view
     if name=='Locate':data['fix']=get_json(WORLD/'上次定位.json')
     return data
 

@@ -13,11 +13,15 @@ class Word:
     def point(self): return self.x,self.y
 
 engine=None
-def words(img,region=(0,0,1920,1080),scale=1):
+def ocr_engine():
     global engine
     if engine is None:
         from rapidocr_onnxruntime import RapidOCR
         engine=RapidOCR(use_angle_cls=False)
+    return engine
+
+def words(img,region=(0,0,1920,1080),scale=1):
+    engine=ocr_engine()
     x,y,r,b=region
     a=img[y:b,x:r]
     if scale!=1: a=cv2.resize(a,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
