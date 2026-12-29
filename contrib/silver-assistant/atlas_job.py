@@ -26,6 +26,11 @@ def launch(op,ident,points):
 
 def outcome(op,ident,ticket,exc=None):
     # Check durable state even on exceptions between input and receipt.
+    if op=='puzzle' and exc is None:
+        path=WORLD/'机关寻路.json'
+        status=json.loads(path.read_text('utf8')) if path.is_file() else {}
+        if (status.get('ticket')==ticket and status.get('target')==ident and
+                status.get('phase') in ('复核楼层','距离未核实')):return '目标未达'
     if op=='prism':
         from prism_task import outcome as prism_result
         return prism_result(ticket,exc)

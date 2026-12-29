@@ -126,8 +126,31 @@ def planned(f,m,blocks):
         if detour:choices.append(detour)
     return min(choices,key=lambda line:paths.length(f,line),default=[])
 
+def grid_legs(f,anchors,blocks):
+    """Join saved approaches locally. Never replace a stair entry with a roof shortcut."""
+    result=[]
+    for goal in anchors:
+        gap=f.distance(goal)
+        if gap>80 or paths.obstructed(f,[goal],blocks):
+            detour=paths.plan(f,goal,blocks)
+            if (not detour or detour[-1]!=goal or paths.obstructed(f,detour,blocks)
+                    or paths.length(f,detour)>gap+48):return []
+            result.extend(detour)
+        else:result.append(goal)
+        f=point(goal.x,goal.y)
+    return result
+
+def grid_retry(f,m,line,failed,blocks):
+    index=next((i for i,p in enumerate(line) if p is failed),None)
+    if index is None:return []
+    remaining=[p for p in line[index:] if getattr(p,'id',None)==m.id]
+    if not remaining or remaining[-1]!=m:return []
+    return grid_legs(f,remaining,blocks)
+
 def itinerary(f,m,blocks):
     line=route(f,m)
+    if getattr(m,'item',None)=='explore_grid' and len(line)>1 and all(getattr(p,'id',None)==m.id for p in line):
+        return grid_legs(f,line,blocks)
     if paths.obstructed(f,line,blocks):return planned(f,m,blocks)
     # An approach might end before the target. Join long gaps using the grid.
     result=[]
@@ -203,7 +226,10 @@ def travel(c,m,f,report):
             checkpoint(report)
             if attempt==2:raise Blocked('两次改道后仍受阻，跳过该点') from e
             c.log(f'{m.id} {e}，已记下障碍，重新寻路 {attempt+1}/2')
-            line=planned(f,m,blocks)
+            if (getattr(m,'item',None)=='explore_grid' and
+                    any(getattr(p,'id',None)==m.id for p in line[:-1])):
+                line=grid_retry(f,m,line,e.goal,blocks)
+            else:line=planned(f,m,blocks)
     raise Blocked('超过绕行次数')
 
 def log_step(report,f,nxt,k,seconds,action):
@@ -242,7 +268,7 @@ def follow(c,m,f,report,line,*,record=None,precise=False):
         if trail and math.dist(trail[-1],[f.x,f.y])>5:trail=[]
         for i in range(60):
             d=f.distance(goal)
-            if d<=(3.5 if offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last else 4.5 if 3299<goal.x<3313 else 9):break
+            if d<=(3.5 if offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last or getattr(m,'item',None)=='explore_grid' else 4.5 if 3299<goal.x<3313 else 9):break
             if (last or offset_goal) and f.distance(m)<11.5 and eligible(m) and prompt(c.grab(),m):return f
             if looping(trail):raise Collision(f,goal,'连续停滞或往返，停止重复尝试')
             from field_runner import ready
@@ -835,6 +861,53 @@ def after_defense(c,d,m,f):
     checkpoint(d)
     return f
 
+def grid_distance(page,*,minimum=.61):
+    """Read the grid objective, never an unrelated world marker or quest."""
+    page.guard()
+    if not page.find('关闭故障电网',region=(112,390,221,448),minimum=.7):return None
+    if not page.find('按下重置',region=(116,541,221,569),minimum=.60):return None
+    desc=[w for w in page.items if 165<=w.x<=395 and 451<=w.y<=477 and w.score>=.70]
+    if len(desc)==2:
+        desc.sort(key=lambda w:w.x)
+        if not (desc[0].x<=205 and desc[1].x>=320 and abs(desc[0].y-desc[1].y)<=4):return None
+    elif len(desc)!=1:return None
+    text=''.join(w.s for w in desc)
+    if not text.startswith('使用液银操控') or '电激核心' not in text:return None
+    distance=[w for w in page.items if 82<=w.x<=175 and 506<=w.y<=537]
+    if len(distance)!=1 or distance[0].score<minimum:return None
+    hit=re.fullmatch(r'(0|[1-9][0-9]?)m',distance[0].s)
+    return int(hit[1]) if hit else None
+
+def grid_arrival(c,f,m):
+    reads=[]
+    for scale,zoom in ((1.55,1.5),(2.5,3.)):
+        a=c.grab()
+        ensure(exploring(a),'到达后已离开探索界面')
+        page=Page(words(a,(8,372,553,589),scale))
+        full=grid_distance(page)
+        # The small gold distance may be missing when the description splits on foliage.
+        row=words(a,(65,495,169,542),zoom)
+        outside=[w for w in page.items if not (82<=w.x<=175 and 506<=w.y<=537)]
+        tile=Page(outside+row)
+        tight=grid_distance(tile)
+        present=[w.s for w in page.items if 82<=w.x<=175 and 506<=w.y<=537]
+        cropped=[w.s for w in row if 82<=w.x<=175 and 506<=w.y<=537]
+        observed=tight if tight is not None else full
+        if present and cropped and present!=cropped:observed=None
+        elif observed is None and present and present==cropped:
+            # Two low-scoring copies can veto arrival, never authorize it.
+            far=grid_distance(page,minimum=.54)
+            if far is not None and far>4 and grid_distance(tile,minimum=.54)==far:
+                observed=far
+        reads.append(observed)
+        c.hold(.13)
+    g=position(c,f,walk_only=True)
+    ensure(g.distance(f)<2 and g.distance(m)<=7,'电网位置变化，未记录抵达')
+    meters=reads[0] if reads[0]==reads[1] else None
+    # A planar fix cannot establish elevation or prove that a prop can be grabbed.
+    status='距离未核实' if meters is None else '复核楼层' if meters>4 else '到附近'
+    return g,dict(map_pixels=round(g.distance(m),2),meters=meters,status=status,solved=False)
+
 def approach_puzzle(c,at,m,ticket,*,defend=False):
     """No puzzle input or F. Combat requires explicit opt-in and a verified encounter."""
     ensure(type(defend) is bool,'接战选项无效')
@@ -862,6 +935,16 @@ def approach_puzzle(c,at,m,ticket,*,defend=False):
             f=travel(c,m,f,d)
         ensure(f.distance(m)<=7,'未稳定接近机关，已停止')
         ensure(progress().get(m.id) not in FINAL,'目标状态已改变')
+        if m.item=='explore_grid':
+            f,check=grid_arrival(c,f,m)
+            ensure(progress().get(m.id) not in FINAL,'目标状态已改变')
+            d['grid']=check
+            if check['status']!='到附近':
+                d.update(phase=check['status'],last=[f.x,f.y])
+                checkpoint(d)
+                mark(m.id,'受阻')
+                reason='未连续读到相同的任务距离' if check['meters'] is None else f"任务仍有 {check['meters']} 米，请核查楼层和入口"
+                return m.id+' 已到平面坐标，'+reason+'。未抓取或开箱'
         mark(m.id,'到附近')
         d.update(phase='到附近',last=[f.x,f.y])
         checkpoint(d)

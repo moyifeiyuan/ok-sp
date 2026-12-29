@@ -8,7 +8,7 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.8.5'
+VERSION='2.8.6'
 TASKS={'Recover':'recover','HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
@@ -138,6 +138,8 @@ def process(at,name,p,cancel,control,notify):
         guide=details(at,at.db[p['id']],progress())
         if p.get('commit') is not True:
             data=dict(preview=True,task=name,action='未发送输入',puzzle=guide)
+            if name=='Puzzle' and at.db[p['id']].item=='explore_grid':
+                data['arrival_check']='连续两帧电网任务距离相同，且不超过 4 米。仅确认接近'
             if name=='Puzzle':data['max_encounters']=int(guide['can_walk'] and p.get('defend',False))
             if name=='Safe':
                 guide.update(auto_solve=guide['can_walk'],action='实验性锁箱任务，缺少提示、转盘或奖励证据时停止' if guide['can_walk'] else '仅查图')
