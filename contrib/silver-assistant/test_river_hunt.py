@@ -245,3 +245,22 @@ class RiverTests(MapCase):
         r.run(self.c,self.at,U)
         self.assertEqual(r.status(U),'结束')
         self.combat.assert_called_once()
+
+    def test_past_corner_on_next_street(self):
+        corner=at(3620,421)
+        here=at(3628.84,421.64)
+        next_street=(3640,429)
+        self.assertTrue(r.ch.passed_corner(here,corner,next_street))
+        for f in (at(3629,414),at(3615,419),at(3639,428),replace(here,count=17),replace(here,error=.86)):
+            self.assertFalse(r.ch.passed_corner(f,corner,next_street))
+        self.assertFalse(r.ch.passed_corner(here,corner,None))
+        self.assertFalse(r.ch.passed_corner(here,corner,(3620,421)))
+        self.here=here
+        j=r.Circuit(T)
+        j.move('home','返程',index=7,last=[here.x,here.y],result='absent')
+        dest=r.hunt.ash.world_point(3620,421)
+        r.segment(self.c,j,here,dest,False)
+        self.assertEqual(r.ch.follow.call_args.kwargs['next_street'],next_street)
+        j.move('go','接近',index=r.SPOTS[0])
+        r.segment(self.c,j,self.here,dest,True)
+        self.assertIsNone(r.ch.follow.call_args.kwargs['next_street'])

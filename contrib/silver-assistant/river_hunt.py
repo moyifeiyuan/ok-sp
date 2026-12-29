@@ -126,7 +126,10 @@ def segment(c,j,f,q,spot):
     d=j.data
     if d.get('bench_from') is not None or bench_lane(d,f):
         f=pass_bench(c,j,f)
-    try:return reliable(c,ch.follow(c,q,f,d,[q],precise=spot))
+    i=d['index']
+    nxt=i-1 if d['phase']=='home' else i+1
+    street=STREET[nxt] if 0<i<len(STREET) and 0<=nxt<len(STREET) else None
+    try:return reliable(c,ch.follow(c,q,f,d,[q],precise=spot,next_street=street))
     except (ch.Collision,ch.Blocked):
         if d['index']!=14 or d.get('bench_done')==d['phase']:raise
         f=reliable(c,ch.position(c,walk_only=True))

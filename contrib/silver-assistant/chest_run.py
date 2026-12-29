@@ -276,7 +276,16 @@ def river_fix(c,f):
         c.log(f'河岸复核差异 {g.distance(f):.2f}，比例差 {abs(g.scale-f.scale):.3f}，局部匹配 {g.count}')
     raise Stop('河岸局部和全图定位未能同时确认')
 
-def follow(c,m,f,report,line,*,record=None,precise=False):
+def passed_corner(f,goal,nxt):
+    # A turn onto the next verified street counts only inside that street's corridor.
+    if nxt is None or f.count<18 or f.error>.8 or f.distance(goal)>12:return False
+    dx,dy=nxt[0]-goal.x,nxt[1]-goal.y
+    length=math.hypot(dx,dy)
+    if not 15<=length<=45:return False
+    x,y=f.x-goal.x,f.y-goal.y
+    return (x*dx+y*dy)/length>=4.5 and abs(x*dy-y*dx)/length<=4.5
+
+def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
     keys=['D','SD','S','SA','A','WA','W','WD']
     for idx,goal in enumerate(line):
         if report.get('remaining_side'):
@@ -294,6 +303,9 @@ def follow(c,m,f,report,line,*,record=None,precise=False):
                 f=river_fix(c,f)
                 ensure(report['steps']<240,'河岸巡猎步数超限')
                 ensure(f.distance(goal)<56,'偏离正在行走的河岸路段')
+                if last and not precise and passed_corner(f,goal,next_street):
+                    c.log('已转入下一段直街，不回头追路口坐标')
+                    break
             d=f.distance(goal)
             if d<=(3.5 if offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last or getattr(m,'item',None)=='explore_grid' else 4.5 if 3299<goal.x<3313 else 9):break
             if (last or offset_goal) and f.distance(m)<11.5 and eligible(m) and prompt(c.grab(),m):return f
