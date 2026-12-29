@@ -21,6 +21,9 @@ class PuzzleBlocked(Stop):pass
 class Encounter(Stop):pass
 
 def checkpoint(report):
+    if report.get('mode')=='river':
+        from river_hunt import FILE
+        return write_json(DATA/FILE,report)
     if report.get('mode')=='hunt':return write_json(DATA/'寻怪路线.json',report)
     write_json(DATA/'机关寻路.json' if report.get('mode')=='puzzle' else STATE,report)
 
@@ -253,6 +256,26 @@ def looping(trace):
             max(math.dist(p,recent[-1]) for p in recent)>5 and
             all(math.dist(a,b)<3 for a,b in zip(recent,recent[2:])))
 
+def river_fix(c,f):
+    if f.count>=13 and f.error<=.88:return f
+    # A mostly watery minimap often has too few features at the global scale.
+    from ash_flow import near_map,locator
+    local=near_map(round(f.x/120)*120,round(f.y/120)*120)
+    first=f
+    for attempt in range(2):
+        c.hold(.28)
+        if attempt:
+            ensure(exploring(c.grab()),'河岸复核时离开探索画面')
+            f=locator().stable(c)
+            ensure(f.distance(first)<3,'静止复核时位置跳变')
+        g=local.stable(c)
+        if (g.distance(f)<=2.8 and abs((g.angle-f.angle+180)%360-180)<3
+                and abs(g.scale-f.scale)<.025 and g.count>=16 and g.error<=.88):
+            c.log(f'河岸复核 {f.count}→{g.count} 个匹配点，误差 {g.distance(f):.1f}')
+            return g
+        c.log(f'河岸复核差异 {g.distance(f):.2f}，比例差 {abs(g.scale-f.scale):.3f}，局部匹配 {g.count}')
+    raise Stop('河岸局部和全图定位未能同时确认')
+
 def follow(c,m,f,report,line,*,record=None,precise=False):
     keys=['D','SD','S','SA','A','WA','W','WD']
     for idx,goal in enumerate(line):
@@ -267,6 +290,10 @@ def follow(c,m,f,report,line,*,record=None,precise=False):
         report['leg']=[goal.x,goal.y]
         if trail and math.dist(trail[-1],[f.x,f.y])>5:trail=[]
         for i in range(60):
+            if report.get('mode')=='river':
+                f=river_fix(c,f)
+                ensure(report['steps']<240,'河岸巡猎步数超限')
+                ensure(f.distance(goal)<56,'偏离正在行走的河岸路段')
             d=f.distance(goal)
             if d<=(3.5 if offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last or getattr(m,'item',None)=='explore_grid' else 4.5 if 3299<goal.x<3313 else 9):break
             if (last or offset_goal) and f.distance(m)<11.5 and eligible(m) and prompt(c.grab(),m):return f
@@ -299,7 +326,7 @@ def follow(c,m,f,report,line,*,record=None,precise=False):
                     checkpoint(report)
                 step_over(c,k)
             else:c.walk(k,sec)
-            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt') else position(c,f)
+            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt','river') else position(c,f)
             if desc=='短跳' and f.distance(old)<2:
                 info=Page(words(c.grab(),(640,90,1280,223),1.65))
                 if info.any('当前角色无法完成操作'):

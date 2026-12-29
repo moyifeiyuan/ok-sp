@@ -1,4 +1,4 @@
-白银之城 2.8.6   /   本机接口
+白银之城 2.8.7   /   本机接口
 
 本程序提供 Python、命令行和本机 HTTP 三种调用方式。它沿用了本机 MAA 的添加任务、启动、查询和停止流程。任务类型、参数和结果为本项目专用，不能直接加载 MaaCore.dll 或导入方舟关卡。
 参考 https://docs.maa.plus/zh-cn/protocol/
@@ -136,3 +136,14 @@ recovery.before 与 after 依次列出一、二号位状态。recovered 只记�
 
 Puzzle 走到电网坐标后会在 navigation.grid 记录 map_pixels（地图平面误差）、meters（任务栏米数，未知时为 null）、status 和 solved。连续两帧均读到相同距离且不超过 4 米，只标记“到附近”。复核楼层、距离未核实均返回 incomplete，goal_met 为 false。solved 始终为 false。此检查不触发液银、开箱、重置或消费。
 若已有匹配的本地途经点，寻路只对被阻挡的路段规划短距离绕行。无法到达途经点或单段需要额外绕行超过 48 地图像素时停止。本地实测的路线、截图与存档不随程序分发。
+
+河岸巡猎往返
+
+在 PowerShell 中预演
+python -X utf8 api_cli.py run RiverHunt
+
+实际执行一轮或继续未完成的同一轮
+'{"commit":true}' | python -X utf8 api_cli.py run RiverHunt --params - --control
+
+从临河区莫戈街图钉或西侧实测直街出发。预演输出 map_match、profile_present、max_encounters 和 resume。需要匹配地图、已标定的跑图角色和被遮挡的非最小化游戏窗口。每轮最多接战一组，走过东、北两处还未遇敌则尝试沿原路返回。战斗中被中断时不会重复接战。按 F9 停止，重启同一任务先检查断点。
+river.ticket 是整轮的原始编号，river.launch 是本次启动编号。可将前者交给 HuntProof 回放。river.result 为 absent 时未核实敌人，unclear 表示材料待核验，verified 表示已核实材料。river.pin_verified 为 true 表示已在图钉核对一、二号位可用。必须核实材料并返程完成才返回 goal_met=true。待核验和空跑均不计入材料。此任务不购买、用药、传送或启动养成。

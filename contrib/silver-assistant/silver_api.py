@@ -8,8 +8,8 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.8.6'
-TASKS={'Recover':'recover','HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+VERSION='2.8.7'
+TASKS={'RiverHunt':'river','Recover':'recover','HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'HuntProof','GateView','Status','Map','Team','Locate'}
@@ -90,17 +90,24 @@ def snapshot():
     g=game()
     return dict(version=VERSION,game=g.state,last_fix=get_json(WORLD/'上次定位.json'),last_task=get_json(STATE),
                 prism=get_json(WORLD/'光釜进度.json'),hunt=get_json(WORLD/'寻怪材料.json'),training=get_json(DATA/'厄什栗断点.json'),chests=get_json(WORLD/'宝箱巡查.json'),
-                puzzle=get_json(WORLD/'机关寻路.json'),safe=get_json(WORLD/'锁箱任务.json'),
+                river=get_json(WORLD/'河岸巡猎.json'),puzzle=get_json(WORLD/'机关寻路.json'),safe=get_json(WORLD/'锁箱任务.json'),
                 completed=sum(s=='已确认' for s in progress().values()),tasks=list(TASKS))
 def process(at,name,p,cancel,control,notify):
     prepare(at,name,p)
     if name=='Status':return snapshot()
-    if name=='Recover':
+    if name in ('Recover','RiverHunt'):
         import recover_pin as rp
         import field_runner
         try:rp.validate(at)
         except Stop:matched=False
         else:matched=True
+        if name=='RiverHunt' and not p.get('commit'):
+            from river_hunt import saved
+            old=saved()
+            return dict(preview=True,task=name,action='未发送输入',map_match=matched,
+                        profile_present=field_runner.profile().is_file(),max_encounters=1,
+                        resume=old.get('phase') if old.get('phase')!='done' else None,
+                        steps=['图钉西侧直街','河岸东侧与北侧','核对战斗及掉落','原路回图钉复核角色'])
         if not p.get('commit'):
             return dict(preview=True,task=name,id=rp.ID,map_match=matched,
                         profile_present=field_runner.profile().is_file(),action='未发送输入',scope='仅临河区直街，确认一、二号位可用')
@@ -110,6 +117,9 @@ def process(at,name,p,cancel,control,notify):
         ticket=p['ticket']
         d=Job(ticket).data
         expected=d.get('evidence')
+        if not expected:
+            from river_hunt import proof
+            expected=proof(ticket)
         drops,frames=review(ticket,expected)
         return dict(ticket=ticket,read_only=True,linked=bool(expected and frames),frames=frames,drops=drops,
                     stage='结束' if drops else '待核验',result='仅回放，未更新任务或背包' if drops else '缺少可复核的材料记录')
@@ -209,7 +219,10 @@ def process(at,name,p,cancel,control,notify):
             if cancel.is_set() and not stopping:
                 write_json(CANCEL,ticket)
                 stopping=True
-            info=get_json(STATE) or {}
+            # A progress sample can race the worker's atomic replacement on Windows.
+            # Keep the process handle until it exits and require its final receipt.
+            try:info=get_json(STATE) or {}
+            except (PermissionError,FileNotFoundError):continue
             if info.get('ticket')==ticket:notify(info.get('result',''))
     finally:h.Close()
     data=get_json(STATE) or {}
@@ -257,6 +270,14 @@ def process(at,name,p,cancel,control,notify):
     if name in ('GateView','GateAim'):
         view=get_json(WORLD/'电门视角.json') or {}
         if view.get('ticket')==ticket:data['gate']=view
+    if name=='RiverHunt':
+        from river_hunt import saved
+        river=saved()
+        if river.get('launch')==ticket:data['river']=river
+        data['goal_met']=(data['stage']=='结束' and river.get('launch')==ticket and
+            river.get('phase')=='done' and river.get('result')=='verified' and
+            river.get('pin_verified') is True and bool(river.get('drops')))
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='Recover':
         obj=get_json(WORLD/'图钉恢复.json') or {}
         if obj.get('ticket')==ticket:data['recovery']=obj

@@ -42,6 +42,7 @@ def panel(ui,page):
     button(a,'战斗一轮',lambda:ui.run('fight'))
     button(a,'找狼人一组',lambda:ui.run('hunt'))
     button(a,'临河图钉恢复',lambda:ui.run('recover'))
+    button(a,'河岸巡猎往返',lambda:ui.run('river'))
     button(a,'原版前台助手',lambda:launch('assistant.pyw'))
     b=card('当前角色','厄什栗升至 41 级会核对队内角色并续跑，可合成、突破和使用现有盎司，燃烧实验最多 60 精力。按 F9 停止。')
     button(b,'核对角色',lambda:ui.run('inspect'))
