@@ -464,27 +464,66 @@ def resume_report(at,count,ids,ticket,safes=False):
     write_json(STATE,d)
     return d
 
-def replay(m,d):
+def receipt_frames(m,ticket):
+    if not ticket or not re.fullmatch('[a-zA-Z0-9_-]{1,48}',m.id):return []
     file=DATA/'开箱凭据'/(m.id+'.npz')
-    if not file.exists():return False
+    if not file.is_file() or file.resolve()!=file:return []
     try:
         with file.open('rb') as src,np.load(src,allow_pickle=False) as z:
-            if 'ticket' not in z or str(z['ticket'])!=d['ticket']:return False
+            if not isinstance(z,np.lib.npyio.NpzFile) or set(z.files)!={'ticket','right','prompt'}:return []
+            if str(z['ticket'])!=ticket or z['ticket'].ndim!=0:return []
             right,prompt_crop=z['right'],z['prompt']
     except (OSError,EOFError,ValueError,KeyError,TypeError,zipfile.BadZipFile):
-        return False
+        return []
     count=right.shape[0] if right.ndim==4 else 0
-    if count not in (4,len(RECEIPT_TIMES)) or right.dtype!=np.uint8 or prompt_crop.dtype!=np.uint8:return False
-    if right.shape!=(count,545,377,3) or prompt_crop.shape!=(count,332,575,3):return False
+    if count not in (4,len(RECEIPT_TIMES)) or right.dtype!=np.uint8 or prompt_crop.dtype!=np.uint8:return []
+    if right.shape!=(count,545,377,3) or prompt_crop.shape!=(count,332,575,3):return []
     frames=[]
     for a,b in zip(right,prompt_crop):
         frame=np.zeros((1080,1920,3),np.uint8)
         frame[263:808,1540:1917]=a
         frame[410:742,895:1470]=b
         frames.append(frame)
-    if not proof(frames) or read_prompt(prompt_crop[-1],m,1.6):return False
-    record(m,d,frames)
+    return frames
+
+def replay(m,d):
+    frames=receipt_frames(m,d['ticket'])
+    if not frames:return False
+    evidence=proof(frames)
+    if not evidence or read_prompt(frames[-1][410:742,895:1470],m,1.6):return False
+    save_evidence(m,d,evidence)
     return True
+
+def audit(m,cancel):
+    """Inspect local evidence only. Never change pending state, including on a match."""
+    state=json.loads(STATE.read_text('utf8')) if STATE.is_file() else {}
+    log=DATA/'开箱记录.json'
+    old=json.loads(log.read_text('utf8')) if log.is_file() else {}
+    linked=state.get('pending')==m.id or m.id in state.get('uncertain',[])
+    ticket=state.get('ticket') if linked else old.get(m.id,{}).get('ticket')
+    frames=receipt_frames(m,ticket)
+    data=dict(id=m.id,read_only=True,linked=bool(frames),frames=len(frames),quantity_frames=0,
+              stage='待核验',recorded=m.id in old,progress=progress().get(m.id),reward={})
+    if not frames:
+        return dict(data,result='缺少与目标及原任务匹配的完整裁图')
+    rows=[]
+    for a in frames:
+        if cancel.is_set():raise Stop('任务已取消')
+        rows.append(toast(a))
+    data['quantity_frames']=sum(any(k in row for k in ('晶体','盎司','声望')) for row in rows)
+    evidence=consistent(rows)
+    if not evidence:
+        why='没有读到奖励数量' if not data['quantity_frames'] else '缺少同批次两帧一致的奖励数量，或存在矛盾'
+        return dict(data,result=why)
+    if read_prompt(frames[-1][410:742,895:1470],m,1.6):
+        return dict(data,result='最后一帧仍有开箱提示')
+    if m.id in old and not matches(old[m.id],ticket,evidence):
+        return dict(data,result='与原开箱记录不一致')
+    return dict(data,stage='结束',result='双帧回放通过，未更改开箱进度',reward=evidence)
+
+def matches(row,ticket,evidence):
+    return (row.get('ticket')==ticket and
+            {k:row[k] for k in ('晶体','盎司','声望') if k in row}==evidence)
 
 def budget(d):
     return d['goal']-len(d['opened'])-len(d.get('uncertain',[]))
@@ -832,14 +871,16 @@ def toast(a):
     elif icons and not result:result['图标仍在']=1
     return result
 def proof(frames):
+    return consistent(toast(a) for a in frames)
+
+def consistent(rows):
     # A matching layout identifies the page, never a second quantity.
     # Examine the entire burst, even if the first two frames look conclusive.
     seen={}
     observations=[]
     best=None
     ended=False
-    for a in frames:
-        data=toast(a)
+    for data in rows:
         # Never stitch two bursts into a receipt when a list disappeared.
         if data.get('无奖励栏'):
             if seen:ended=True
@@ -862,9 +903,17 @@ def record(m,d,frames):
     if not evidence or read_prompt(frames[-1][410:742,895:1470],m,1.6):
         mark(m.id,'待核验')
         raise Stop(m.id+' 缺少两帧一致的奖励证据，保留待核验，不重复开箱')
+    save_evidence(m,d,evidence)
+
+def save_evidence(m,d,evidence):
+    ensure(d.get('pending')==m.id and progress().get(m.id) in ('操作待定','待核验'),'没有对应的待核验开箱')
     log=DATA/'开箱记录.json'
     old=json.loads(log.read_text('utf8')) if log.is_file() else {}
-    write_json(log,{**old,m.id:{'证据':'双帧奖励回执','at':int(time.time()),**evidence}})
+    if m.id in old:
+        ensure(matches(old[m.id],d['ticket'],evidence),'已有不同的开箱记录，未覆盖')
+    else:
+        row={'证据':'双帧奖励回执','ticket':d['ticket'],'at':int(time.time()),**evidence}
+        write_json(log,{**old,m.id:row})
     d.setdefault('receipts',{})[m.id]=evidence
     d['pending']=None
     d['opened'].append(m.id)

@@ -9,11 +9,11 @@ from atlas_actions import path_for,can_hold
 import win32event
 
 VERSION='2.8.7'
-TASKS={'RiverHunt':'river','Recover':'recover','HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+TASKS={'RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
-READ_ONLY={'HuntProof','GateView','Status','Map','Team','Locate'}
-KEYS={'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+READ_ONLY={'ChestProof','HuntProof','GateView','Status','Map','Team','Locate'}
+KEYS={'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
       'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
@@ -25,6 +25,10 @@ def prepare(at,name,p):
     check(all(k in allowed for k in p),'不支持的参数')
     for k in ('commit','hide_done','route','defend'):
         if k in p:check(type(p[k]) is bool,k+' 必须为布尔值')
+    if name=='ChestProof':
+        from chest_run import eligible
+        ident=p.get('id')
+        check(type(ident)==str and ident in at.db and eligible(at.db[ident]),'需要本机地图的地面普通箱编号')
     if name=='HuntProof':
         from wolf_hunt import valid_ticket
         check(valid_ticket(p.get('ticket')),'请指定本次寻怪的凭据编号')
@@ -112,6 +116,9 @@ def process(at,name,p,cancel,control,notify):
             return dict(preview=True,task=name,id=rp.ID,map_match=matched,
                         profile_present=field_runner.profile().is_file(),action='未发送输入',scope='仅临河区直街，确认一、二号位可用')
         check(matched,'缺少临河区图钉底图')
+    if name=='ChestProof':
+        from chest_run import audit
+        return audit(at.db[p['id']],cancel)
     if name=='HuntProof':
         from wolf_hunt import review,Job
         ticket=p['ticket']

@@ -147,3 +147,9 @@ python -X utf8 api_cli.py run RiverHunt
 
 从临河区莫戈街图钉或西侧实测直街出发。预演输出 map_match、profile_present、max_encounters 和 resume。需要匹配地图、已标定的跑图角色和被遮挡的非最小化游戏窗口。每轮最多接战一组，走过东、北两处还未遇敌则尝试沿原路返回。战斗中被中断时不会重复接战。按 F9 停止，重启同一任务先检查断点。
 river.ticket 是整轮的原始编号，river.launch 是本次启动编号。可将前者交给 HuntProof 回放。river.result 为 absent 时未核实敌人，unclear 表示材料待核验，verified 表示已核实材料。river.pin_verified 为 true 表示已在图钉核对一、二号位可用。必须核实材料并返程完成才返回 goal_met=true。待核验和空跑均不计入材料。此任务不购买、用药、传送或启动养成。
+
+只读核对普通宝箱回执
+
+'{"id":"BX0101"}' | python -X utf8 api_cli.py run ChestProof --params -
+
+id 使用当前地图的地面普通箱编号，不接受 commit。仅核对本机巡查待核验任务或已写入原任务编号的开箱记录。缺少对应裁图、数量互相矛盾、同批次少于两帧印证、最后仍有开箱提示或与原记录冲突时返回 pending_review。frames 为裁图数量，quantity_frames 为识别到数量的帧数，linked 表示匹配到对应存档。只有完整复核通过才返回 reward。recorded 表示此前已有开箱记录。此命令不会启动游戏、发送操作、补记奖励或解除待核验状态。没有原任务编号的历史记录可能无法关联。
