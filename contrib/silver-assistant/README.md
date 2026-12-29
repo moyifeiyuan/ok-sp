@@ -1,4 +1,4 @@
-# 白银之城助手 2.8.3 独立源码
+# 白银之城助手 2.8.4 独立源码
 
 Windows x64，TapTap PC 客户端。此目录是独立实现，入口、依赖和数据均与仓库主程序隔离。请在单独的 Python 环境中试验，避免同时运行两套控制任务。只在符合游戏规则和授权的情况下使用。
 
@@ -65,3 +65,5 @@ python -m venv .venv
 - 基础识别需要本地标定的 `menu.png`、`chat.png`、`task.png` 及对应的 `_live.png`，日常与启动另需 `claim.png`、`tier.png`、`session_label.png`。
 - `chest_key.npz` 需有交互按键、提示文字和奖励图标的裁图，字段为 `key`、`label`、`gem`、`coin`、`rep`。其余养成与日常专项模板参见相应模块。
 - 地图、角色及游戏素材权利归原权利人所有。后台消息时序参考 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的公开实现，配队建议参考 [Silver Palace Companion](https://spcompanion.com/zh-cn/builds/)。运行使用本地 OpenCV 和 RapidOCR，不接入云端模型。
+
+2.8.4 为 Puzzle 增加可选的途中接战。默认关闭。开启 defend 后，单次寻路最多应对一组，重新定位后再继续走。仅当一、二号位均已力竭且本机已标定四号位时，允许沿用正在场上的四号位跑图。程序不会主动切换到该备用角色。

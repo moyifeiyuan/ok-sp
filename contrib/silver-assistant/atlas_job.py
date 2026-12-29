@@ -101,7 +101,7 @@ def worker(op,ident,encoded,ticket,pid):
         elif op=='puzzle':
             from atlas_guide import is_puzzle
             from chest_run import approach_puzzle
-            if points!=[] or ident not in at.db or not is_puzzle(at.db[ident]) or not at.db[ident].walkable:
+            if not (points==[] or (isinstance(points,list) and len(points)==1 and points[0] is True)) or ident not in at.db or not is_puzzle(at.db[ident]) or not at.db[ident].walkable:
                 raise Stop('无效的机关寻路参数')
         elif op=='chests':
             from chest_run import validate,collect
@@ -129,7 +129,7 @@ def worker(op,ident,encoded,ticket,pid):
                 from wolf_hunt import run as hunt
                 return hunt(c,ticket)
             if op=='safe':return run_safe(c,at,at.db[ident],ticket)
-            if op=='puzzle':return approach_puzzle(c,at,at.db[ident],ticket)
+            if op=='puzzle':return approach_puzzle(c,at,at.db[ident],ticket,defend=bool(points))
             if op=='chests':return collect(c,at,*points[:2],ticket=ticket,safes=points[2] if len(points)>2 else False)
             if op in ('inspect','wolves','requirements','train','daily','claim','fight'):
                 from growth import begin_idle,inspect

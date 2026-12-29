@@ -14,13 +14,23 @@ def state(a,refs):
     slots=[('1',a[775:833,169:224],a[814:844,170:201],''),
            ('2',a[884:935,93:146],a[919:954,92:124],'2')]
     seen=[]
+    exhausted=0
     for slot,portrait,digit,suffix in slots:
         # The portrait of an exhausted member is grey but still matches by shape.
-        if np.ptp(portrait[10:-10,10:-10],axis=2).mean()<10:continue
+        if np.ptp(portrait[10:-10,10:-10],axis=2).mean()<10:
+            if confidence(portrait,'standby'+suffix)>.84:exhausted+=1
+            continue
         active=confidence(portrait,'active'+suffix)
         idle=confidence(portrait,'standby'+suffix)
         if active>.84 and active-idle>.13:return 'active'+slot
         if idle>.84 and idle-active>.13 and confidence(digit,'digit'+suffix)>.78:seen.append(slot)
+    # Only an already active, explicitly calibrated walking character. Never press 4.
+    if exhausted==2 and all(k in refs and refs[k].dtype==np.uint8 and refs[k].shape==(50,57,3)
+                            and refs[k].std()>12 for k in ('active4','standby4')):
+        area=a[843:911,255:332]
+        if (np.ptp(area[10:-10,10:-10],axis=2).mean()>12 and
+            confidence(area,'active4')>.92 and confidence(area,'standby4')<.72):
+            return 'active4'
     return seen[0] if seen else ''
 
 def ready(c):
@@ -28,10 +38,16 @@ def ready(c):
     if not path.exists():return False
     with np.load(path,allow_pickle=False) as src:
         refs={k:src[k] for k in ('active','standby','digit','active2','standby2','digit2')}
+        if 'active4' in src and 'standby4' in src:refs.update(active4=src['active4'],standby4=src['standby4'])
     a=state(c.grab(),refs)
+    if a=='active4':
+        c.hold(.16)
+        if state(c.grab(),refs)!='active4':raise Stop('备用跑图角色画面变化')
+        return False
     if a.startswith('active'):return False
     c.hold(.2)
     b=state(c.grab(),refs)
+    if b=='active4':raise Stop('备用跑图角色尚未连续确认')
     if b.startswith('active'):return False
     if not a or a!=b:raise Stop('未核实已标定的跑图角色，检查一、二号位后再继续')
     c.world()

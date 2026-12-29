@@ -111,6 +111,63 @@ class PuzzleTests(MapCase):
             with self.assertRaisesRegex(Stop,'遇敌'):cr.position(self.c,walk_only=True)
             attack.assert_not_called()
         self.c.tap.assert_not_called()
+    def test_defend_preview(self):
+        for value in [1,0,'true',[],None]:
+            with self.assertRaises(ValueError):prepare(self.at,'Puzzle',dict(id='GT0001',defend=value))
+        with self.assertRaises(ValueError):prepare(self.at,'Safe',dict(id='LK0001',defend=True))
+        self.assertEqual(self.preview('GT0001')['max_encounters'],0)
+        with patch('silver_api.launch') as start:
+            p={'id':'GT0001','defend':True}
+            self.assertEqual(process(self.at,'Puzzle',p,threading.Event(),False,None)['max_encounters'],1)
+            with self.assertRaises(PermissionError):process(self.at,'Puzzle',dict(p,commit=True),threading.Event(),False,None)
+            start.assert_not_called()
+    def test_defend_only_after_real_encounter(self):
+        m=self.at.db['GT0001']
+        f=cr.point(m.x-30,m.y)
+        with patch.object(cr,'position',return_value=f),patch.object(cr,'travel',side_effect=cr.Encounter('遇敌')),patch.object(cr,'combat') as fight:
+            with self.assertRaises(cr.Encounter):cr.approach_puzzle(self.c,self.at,m,'one')
+            with patch.object(cr,'exploring',return_value=False),patch.object(cr,'hud',side_effect=[True,False]):
+                with self.assertRaisesRegex(Stop,'连续'):cr.approach_puzzle(self.c,self.at,m,'two',defend=True)
+            fight.assert_not_called()
+        self.c.tap.assert_not_called()
+    @patch('field_runner.ready',return_value=True)
+    @patch('chest_run.hud',return_value=True)
+    @patch('chest_run.exploring',return_value=False)
+    def test_defend_relocates(self,scene,hud,ready):
+        m=self.at.db['GT0001']
+        f,g,h=[cr.point(m.x-k,m.y) for k in (34,17,15)]
+        with patch.object(cr,'position',side_effect=[f,g,h]),patch.object(cr,'travel',side_effect=[cr.Encounter('遇敌'),cr.point(m.x,m.y)]) as walk,patch.object(cr,'combat') as fight:
+            cr.approach_puzzle(self.c,self.at,m,'one',defend=True)
+            fight.assert_called_once_with(self.c,strict=True)
+            self.assertEqual(walk.call_args.args[2],h)
+            self.assertEqual(walk.call_args.args[3]['defense']['state'],'已回到探索')
+        self.assertEqual(progress()[m.id],'到附近')
+        self.c.tap.assert_not_called()
+    @patch('field_runner.ready',return_value=False)
+    @patch('chest_run.hud',return_value=True)
+    @patch('chest_run.exploring',return_value=False)
+    def test_defend_never_repeats(self,scene,hud,ready):
+        m=self.at.db['GT0001']
+        f=cr.point(m.x-33,m.y)
+        def fight(c,strict=False):
+            data=json.loads((self.world/'机关寻路.json').read_text('utf8'))
+            self.assertEqual(data['defense']['state'],'接战中')
+            raise Stop('F9')
+        with patch.object(cr,'position',return_value=f),patch.object(cr,'travel',side_effect=cr.Encounter('遇敌')),patch.object(cr,'combat',side_effect=fight) as combat:
+            with self.assertRaisesRegex(Stop,'F9'):cr.approach_puzzle(self.c,self.at,m,'old',defend=True)
+            with self.assertRaises(cr.Encounter):cr.approach_puzzle(self.c,self.at,m,'new',defend=True)
+            combat.assert_called_once()
+        self.assertFalse(progress())
+    def test_defend_stops_on_jump(self):
+        m=self.at.db['GT0001']
+        with patch('field_runner.ready') as ready:
+            with self.assertRaisesRegex(Stop,'定位跳变'):
+                cr.after_defense(self.c,{'defense':{'from':[m.x-70,m.y]}},m,cr.point(m.x,m.y))
+            ready.assert_not_called()
+    def test_strict_combat_rechecks_each_press(self):
+        with patch.object(cr,'exploring',return_value=False),patch.object(cr,'hud',side_effect=[True]+[False]*11),patch.object(cr,'attack') as attack:
+            with self.assertRaisesRegex(Stop,'战斗画面'):cr.combat(self.c,strict=True)
+            attack.assert_called_once()
     def test_out_of_range(self):
         with patch.object(cr,'position',return_value=cr.point(1800,81)):
             with self.assertRaisesRegex(Stop,'720'):cr.approach_puzzle(self.c,self.at,self.at.db['GT0001'],'walk')

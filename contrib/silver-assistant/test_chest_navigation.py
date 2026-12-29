@@ -108,6 +108,32 @@ class NavigationTests(MapCase):
             a[:]=0
             self.assertEqual(field_runner.state(a,refs),'')
 
+    def test_exhausted_active_four_requires_local_profile(self):
+        rng=np.random.default_rng(82)
+        refs={k:rng.integers(0,255,(24,25,3),np.uint8) for k in
+              ('active','standby','digit','active2','standby2','digit2')}
+        a=np.zeros((1080,1920,3),np.uint8)
+        for y,x,k in [(790,181,'standby'),(894,102,'standby2')]:
+            gray=rng.integers(0,220,(24,25,1),np.uint8)
+            refs[k]=gray+rng.integers(0,31,(24,25,3),np.uint8)
+            a[y:y+24,x:x+25]=gray
+        fallback={k:rng.integers(0,255,(50,57,3),np.uint8) for k in ('active4','standby4')}
+        a[852:902,266:323]=fallback['active4']
+        with patch.object(field_runner,'exploring',return_value=True):
+            self.assertEqual(field_runner.state(a,refs),'')
+            refs.update(fallback)
+            self.assertEqual(field_runner.state(a,refs),'active4')
+            self.assertEqual(field_runner.state(a,dict(refs,standby4=refs['active4'])),'')
+            a[790:814,181:206]=0
+            self.assertEqual(field_runner.state(a,refs),'')
+        np.savez(field_runner.profile(),**refs)
+        c=MagicMock()
+        with patch.object(field_runner,'state',side_effect=['active4','active4']):
+            self.assertFalse(field_runner.ready(c))
+        with patch.object(field_runner,'state',side_effect=['active4','']):
+            with self.assertRaises(Stop):field_runner.ready(c)
+        c.tap.assert_not_called()
+
     def test_runner_switch_then_verify_no_retry(self):
         np.savez(field_runner.profile(),**{k:np.zeros(1) for k in
             ('active','standby','digit','active2','standby2','digit2')})

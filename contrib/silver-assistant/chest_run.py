@@ -72,7 +72,7 @@ def position(c,old=None,*,walk_only=False):
     remember(f)
     return f
 
-def combat(c):
+def combat(c,*,strict=False):
     c.log('遇敌，清理战斗后重定位')
     wait=0
     for n in range(135):
@@ -80,7 +80,7 @@ def combat(c):
         if exploring(a):
             c.hold(.7)
             if exploring(c.grab()):return
-        if n%3==0 or wait:
+        if strict or n%3==0 or wait:
             if not hud(a):
                 wait+=1
                 ensure(wait<11,'战斗画面已改变，停止输出')
@@ -808,8 +808,36 @@ def record(m,d,frames):
     write_json(STATE,d)
 
 
-def approach_puzzle(c,at,m,ticket):
-    """Walk only. No F, combat, puzzle input, or changes to the chest job."""
+def intercept(c,d,m):
+    """One already-triggered encounter. Reserve the attempt before sending combat input."""
+    ensure('defense' not in d,'本段已经接战过一次，不再输出')
+    for _ in range(2):
+        a=c.grab()
+        ensure(not exploring(a) and hud(a),'未连续确认战斗界面')
+        c.hold(.09)
+    ensure(progress().get(m.id) not in FINAL,'目标状态变化')
+    d['defense']={'from':list(d['last']),'state':'接战中','ticket':d['ticket']}
+    checkpoint(d)
+    combat(c,strict=True)
+    return after_defense(c,d,m,position(c,walk_only=True))
+
+def after_defense(c,d,m,f):
+    from field_runner import ready
+    info=d['defense']
+    origin=point(*info['from'])
+    ensure(f.distance(origin)<65 and f.distance(m)<=720,'战后定位跳变，未继续寻路')
+    ensure(progress().get(m.id) not in FINAL,'目标状态变化')
+    if ready(c):f=position(c,f,walk_only=True)
+    ensure(f.distance(origin)<65 and f.distance(m)<=720,'切回跑图角色后定位变化')
+    info.update(state='已回到探索',at=[f.x,f.y])
+    d.update(last=[f.x,f.y],trail=[],leg=None)
+    d.pop('remaining_side',None)
+    checkpoint(d)
+    return f
+
+def approach_puzzle(c,at,m,ticket,*,defend=False):
+    """No puzzle input or F. Combat requires explicit opt-in and a verified encounter."""
+    ensure(type(defend) is bool,'接战选项无效')
     from atlas_guide import is_puzzle
     ensure(is_puzzle(m) and m.walkable,'只有已核实的地面机关或游戏锁箱可寻路')
     ensure(progress().get(m.id) not in FINAL,'已处理或有未核实的交互')
@@ -821,10 +849,17 @@ def approach_puzzle(c,at,m,ticket):
     d.update(ticket=ticket,terrain=terrain(at,m))
     f=position(c,walk_only=True)
     ensure(f.distance(m)<=720,'目标距离超过 720 地图像素，请先接近对应区域')
+    if d.get('defense',{}).get('state')=='接战中':
+        f=after_defense(c,d,m,f)
     d['last']=[f.x,f.y]
     checkpoint(d)
     try:
-        f=travel(c,m,f,d)
+        try:
+            f=travel(c,m,f,d)
+        except Encounter:
+            if not defend or 'defense' in d:raise
+            f=intercept(c,d,m)
+            f=travel(c,m,f,d)
         ensure(f.distance(m)<=7,'未稳定接近机关，已停止')
         ensure(progress().get(m.id) not in FINAL,'目标状态已改变')
         mark(m.id,'到附近')

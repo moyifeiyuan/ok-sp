@@ -1,4 +1,4 @@
-白银之城 2.8.3   /   本机接口
+白银之城 2.8.4   /   本机接口
 
 本程序提供 Python、命令行和本机 HTTP 三种调用方式。它沿用了本机 MAA 的添加任务、启动、查询和停止流程。任务类型、参数和结果为本项目专用，不能直接加载 MaaCore.dll 或导入方舟关卡。
 参考 https://docs.maa.plus/zh-cn/protocol/
@@ -92,9 +92,10 @@ python -X utf8 api_cli.py run Puzzle --params '{"id":"SP3011"}'
 
 result.puzzle 中 code 是地图明确给出的四位游戏答案，缺少时是 null。references 只列出原备注提到的编号，nearby_chests 表示空间邻近，不保证存在关联。method 和 guide 说明处理能力及线索。can_walk 表示点位类型和本地进度允许尝试，can_try_liquid 代表可以单独调用 Liquid，auto_solve 为 false。
 有本机上次定位且点位支持寻路时，result.route 返回该位置到目标的距离、范围判断和候选途经点。预演没有读取当前位置，执行时会重新定位。Map 任务也会返回宝箱和解谜点的 terrain，包含地图高度 z、邻近电门电网 adjacent_gates、高差样本 other_heights 和相近高度样本 similar_heights。
+预演中的 max_encounters 表示参数允许的接战上限，实际执行还要扣除断点已用的次数。result.navigation.defense 记录接战前后位置与状态，不表示材料已到账。
 下方命令会移动角色，只能在后台地面探索页执行。在 Python 或 HTTP 接口提交时，同样须有控制权限和 commit=true。
 python -X utf8 api_cli.py run Puzzle --control --params '{"id":"SP3555","commit":true}'
-范围 720 地图像素，单次 8 分钟。程序不会执行攻击、F、试抓、搬运或输入数字。成功到达只标记「到附近」。执行结果在 result.navigation，status 的 puzzle 字段和「探索存档/地图/<底图版本>/机关寻路.json」显示最近的机关寻路记录。F9 停止后在同目录提交相同编号可重新定位续跑。遇敌请先回到地面探索页。
+范围 720 地图像素，单次 8 分钟。默认遇敌停止。设置 defend=true 后，只在本次寻路过程中遇敌且连续确认战斗画面时，允许自动接战一组。接战前保存断点，中断后不会重复攻击，需恢复探索画面再定位。全程不按 F，不试抓、搬运或输入数字。成功到达只标记「到附近」。执行结果在 result.navigation，status 的 puzzle 字段和「探索存档/地图/<底图版本>/机关寻路.json」显示最近的机关寻路记录。F9 停止后在同目录提交相同编号可重新定位续跑。遇敌请先回到地面探索页。
 
 宝箱默认排序会降低附近有待核实电门、电网或有高差提示的点的优先级。临近目标但未出现开箱提示时，在其他交互提示为空且改道次数尚有余量时，可换侧尝试一次。alternates 记录各点换侧参考，reroutes 包含换侧在内。未核实的邻近电门或电网会在缺提示时触发跳过。高度样本仅用于判断有无高差风险或选择接近方向。
 

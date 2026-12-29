@@ -8,13 +8,13 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.8.3'
+VERSION='2.8.4'
 TASKS={'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'HuntProof','GateView','Status','Map','Team','Locate'}
 KEYS={'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
-      'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id'},'Safe':{'id'},'Liquid':{'id','via'},
+      'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
     if not value:raise ValueError(why)
@@ -23,7 +23,7 @@ def prepare(at,name,p):
     check(isinstance(p,dict),'params 必须为对象')
     allowed=KEYS.get(name,set())|({'commit'} if name not in READ_ONLY else set())
     check(all(k in allowed for k in p),'不支持的参数')
-    for k in ('commit','hide_done','route'):
+    for k in ('commit','hide_done','route','defend'):
         if k in p:check(type(p[k]) is bool,k+' 必须为布尔值')
     if name=='HuntProof':
         from wolf_hunt import valid_ticket
@@ -128,6 +128,7 @@ def process(at,name,p,cancel,control,notify):
         guide=details(at,at.db[p['id']],progress())
         if p.get('commit') is not True:
             data=dict(preview=True,task=name,action='未发送输入',puzzle=guide)
+            if name=='Puzzle':data['max_encounters']=int(guide['can_walk'] and p.get('defend',False))
             if name=='Safe':
                 guide.update(auto_solve=guide['can_walk'],action='实验性锁箱任务，缺少提示、转盘或奖励证据时停止' if guide['can_walk'] else '仅查图')
                 data.update(experimental=True,steps=['后台寻路','核实唯一保险箱提示','逐位识别转盘','核对奖励'],can_start=guide['can_walk'])
@@ -185,6 +186,7 @@ def process(at,name,p,cancel,control,notify):
     ident=p.get('id',p.get('character',''))
     args=[p['max_level']] if name=='Train' else p.get('via',[])
     if name=='Train' and p.get('allow_blue'):args.append(True)
+    if name=='Puzzle' and p.get('defend'):args=[True]
     if name=='ChestRun':
         args=[p.get('count',3),p.get('ids',[])]
         if p.get('safes'):args.append(True)
