@@ -122,6 +122,25 @@ def pass_bench(c,j,f):
     j.move(key,'从外侧步道继续',bench_done=key,bench_from=None,leg=None,trail=[],last=[f.x,f.y])
     return f
 
+def wait_on_street(c,j,q):
+    # Traffic can temporarily push the walker away from the junction.
+    # Do not treat standing still as proof that the route is clear.
+    d=j.data
+    i=d['index']
+    key=[d['phase'],i]
+    previous=d.get('waited',[])
+    ensure(0<i<len(STREET) and (q.x,q.y)==STREET[i] and key not in previous
+           and len(previous)<2,'此路段已等待过或不属于实测直街')
+    f=reliable(c,ch.position(c,walk_only=True))
+    ensure(f.count>=18 and f.error<=.8 and f.distance(q)<19 and
+           math.dist(d['last'],[f.x,f.y])<4,'受阻后偏离直街，保留断点')
+    j.move(d['phase'],'街口受阻，原地等候一次',waited=previous+[key],last=[f.x,f.y])
+    c.hold(2.6)
+    g=reliable(c,ch.position(c,f,walk_only=True))
+    ensure(g.count>=18 and g.error<=.8 and g.distance(f)<2.5,'路口仍在移动，未恢复行走')
+    j.move(d['phase'],'重新确认街口位置',last=[g.x,g.y],leg=None,trail=[])
+    return g
+
 def segment(c,j,f,q,spot):
     d=j.data
     if d.get('bench_from') is not None or bench_lane(d,f):
@@ -131,6 +150,9 @@ def segment(c,j,f,q,spot):
     street=STREET[nxt] if 0<i<len(STREET) and 0<=nxt<len(STREET) else None
     try:return reliable(c,ch.follow(c,q,f,d,[q],precise=spot,next_street=street))
     except (ch.Collision,ch.Blocked):
+        if 0<i<len(STREET) and not spot:
+            f=wait_on_street(c,j,q)
+            return reliable(c,ch.follow(c,q,f,d,[q],next_street=street))
         if d['index']!=14 or d.get('bench_done')==d['phase']:raise
         f=reliable(c,ch.position(c,walk_only=True))
         if not bench_lane(d,f):raise

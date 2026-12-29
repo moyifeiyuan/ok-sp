@@ -264,3 +264,30 @@ class RiverTests(MapCase):
         j.move('go','接近',index=r.SPOTS[0])
         r.segment(self.c,j,self.here,dest,True)
         self.assertIsNone(r.ch.follow.call_args.kwargs['next_street'])
+
+    def test_intersection_wait_then_continue_once(self):
+        j=r.Circuit(T)
+        self.here=at(3625,407)
+        j.move('home','返程',index=7,last=[3625,407],result='absent')
+        q=r.hunt.ash.world_point(*r.STREET[7])
+        with patch.object(r.ch,'follow',side_effect=[r.ch.Blocked('街口受阻'),at(3620,421)]) as go:
+            f=r.segment(self.c,j,self.here,q,False)
+            self.assertEqual(f,at(3620,421))
+            self.assertEqual(go.call_count,2)
+            self.assertEqual(go.call_args.kwargs['next_street'],r.STREET[6])
+        self.c.hold.assert_called_once_with(2.6)
+        with self.assertRaises(Stop):r.wait_on_street(self.c,r.Circuit(U),q)
+        self.c.hold.assert_called_once()
+
+    def test_wait_cancel_and_drift(self):
+        q=r.hunt.ash.world_point(*r.STREET[7])
+        j=r.Circuit(T)
+        for reason in ('F9','移动'):
+            j.move('home','返程',index=7,last=[3625,407],result='absent',waited=[])
+            self.c.hold.side_effect=Stop('F9') if reason=='F9' else None
+            with patch.object(r.ch,'position',side_effect=[at(3625,407),at(3630,414)]), \
+                 patch.object(r.ch,'follow',side_effect=r.ch.Blocked('路口受阻')) as move:
+                with self.assertRaises(Stop):r.segment(self.c,j,at(3625,407),q,False)
+                move.assert_called_once()
+                self.assertEqual(r.saved()['waited'],[['home',7]])
+        self.combat.assert_not_called()
