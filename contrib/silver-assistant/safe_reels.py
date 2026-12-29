@@ -33,7 +33,7 @@ def readings(a):
         for raw in [np.clip(255.-row*3.35,0,255),np.where(row>=50,0,255)]:
             mono=cv2.copyMakeBorder(raw.astype('uint8'),6,6,10,10,cv2.BORDER_CONSTANT,value=255)
             imgs.append(cv2.cvtColor(mono,cv2.COLOR_GRAY2BGR))
-    return [(unicodedata.normalize('NFKC',s),round(float(p),3)) for s,p in vision.engine.text_recognizer(imgs)[0]]
+    return [(unicodedata.normalize('NFKC',s),round(float(p),3)) for s,p in vision.recognize_lines(imgs)[0]]
 
 def inspect(a):
     k=cursor(a)

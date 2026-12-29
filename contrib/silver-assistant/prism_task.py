@@ -212,7 +212,14 @@ def hook_text(a,x,y):
     tile=a[y+2:y+27,x+24:x+68]
     for roi in (tile,cv2.normalize(tile,None,0,255,cv2.NORM_MINMAX)):
         rows,_=vision.engine(roi,use_cls=False,use_det=False)
-        if not rows or len(rows)!=1 or rows[0][1]!='钩索' or not .55<=float(rows[0][2])<=1:return False
+        if not rows or len(rows)!=1:return False
+        row=rows[0]
+        if not isinstance(row,(tuple,list)) or len(row) not in (2,3):return False
+        text,confidence=row[-2:]
+        if text!='钩索' or isinstance(confidence,bool):return False
+        try:
+            if not .55<=float(confidence)<=1:return False
+        except (ValueError,TypeError,OverflowError):return False
     return True
 
 def ascend(c,ref,save):

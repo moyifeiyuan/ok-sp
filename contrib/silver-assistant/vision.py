@@ -20,6 +20,13 @@ def ocr_engine():
         engine=RapidOCR(use_angle_cls=False)
     return engine
 
+def recognize_lines(crops):
+    engine=ocr_engine()
+    # RapidOCR 1.2 and 1.4 use different attribute names for the same recognizer.
+    read=getattr(engine,'text_recognizer',None) or getattr(engine,'text_rec',None)
+    if not callable(read):raise Stop('离线识别器不支持逐行读取')
+    return read(crops)
+
 def words(img,region=(0,0,1920,1080),scale=1):
     engine=ocr_engine()
     x,y,r,b=region

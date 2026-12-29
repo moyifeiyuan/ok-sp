@@ -96,6 +96,13 @@ class Prism(TestCase):
         for first,second in [('钓索','钩索'),('钩索','钓索'),('钩索','钩索')]:
             with patch('vision.engine',side_effect=[response(first),response(second)]):
                 self.assertEqual(p.hook_text(a,1234,155),first==second)
+    def test_detectless_ocr_variants(self):
+        a=np.zeros((1080,1920,3),np.uint8)
+        for row,ok in [(['钩索',.88],True),([None,'钩索',.91],True),
+                       (['钩索'],False),(['钩索',None],False),(['钩索',False],False),
+                       (['钩索',float('nan')],False),(['钩索',.54],False),(['钓索',1],False)]:
+            with patch('vision.engine',return_value=([row],None)):
+                self.assertIs(p.hook_text(a,1234,155),ok)
     def test_ball_and_placement_are_distinct(self):
         for stage in ('调查待核验','放置待核验','握持已核实'):
             p.record(stage,ticket='t')

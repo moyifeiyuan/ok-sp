@@ -134,10 +134,18 @@ class Hunt(TestCase):
         self.assertIsNone(c.frames._sampler)
     def test_no_ocr_across_gaps_or_blank_patches(self):
         self.assertEqual(h.material([row()]+[[]]*4+[row()]),{})
-        with patch.object(h,'ocr_engine') as words:
+        with patch('vision.ocr_engine') as words:
             self.assertFalse(h.read_batch([np.zeros((196,218,3),np.uint8)]*10))
             words.assert_not_called()
 
+    def test_recognizer_names_for_both_rapidocr_versions(self):
+        from types import SimpleNamespace
+        for name in ['text_recognizer','text_rec']:
+            engine=SimpleNamespace(**{name:lambda images:([('甲',.84)]*len(images),0)})
+            with patch('vision.ocr_engine',return_value=engine):
+                self.assertEqual(h.recognize_lines([None])[0],[('甲',.84)])
+        with patch('vision.ocr_engine',return_value=SimpleNamespace()):
+            with self.assertRaises(Stop):h.recognize_lines([])
     def test_offline_review_does_not_update_or_start_task(self):
         shots=[np.zeros((196,218,3),np.uint8) for _ in range(26)]
         e=h.archive(T,shots)
@@ -176,7 +184,7 @@ class Hunt(TestCase):
         two[12,10]=224
         def read(n=1):
             return [('完整的铁血爪牙x'+str(n),.92),('提示',.83),('',0),('',0)],0
-        with patch.object(h,'ocr_engine') as engine:
+        with patch('vision.ocr_engine') as engine:
             fn=engine.return_value.text_recognizer
             fn.return_value=read()
             self.assertFalse(h.read_batch([one,one]))
@@ -218,7 +226,7 @@ class Hunt(TestCase):
             a[27:37,112:119]=225
             images.append(a)
         frames=[[],[],row('质的铁血爪'),row('质的铁血爪')]+[[]]*6+[row('铁血爪牙'),row('血爪牙劣'),row('爪牙劣')]
-        with patch.object(h,'ocr_engine') as engine:
+        with patch('vision.ocr_engine') as engine:
             reader=engine.return_value.text_recognizer
             reader.return_value=([('劣质的铁血',.84)]+[('',0)]*3,0)
             self.assertEqual(h.material(frames,images),{h.CLAWS[0]:2})

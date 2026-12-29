@@ -3,7 +3,7 @@ import math,time,json,re
 from collections import Counter,defaultdict,deque
 from client import Stop,cv2
 from bg_capture import WindowFrames
-from vision import exploring,Word,ocr_engine
+from vision import exploring,Word,recognize_lines
 from growth import ensure
 import ash_flow as ash
 import chest_run as ch
@@ -135,13 +135,6 @@ def rows(items):
         s=''.join(w.s for w in group)
         match=re.fullmatch(r'([\u4e00-\u9fff]{2,8})[×Xx*]([1-9][0-9]?)',s)
         if match:yield row,match[1],int(match[2])
-
-def recognize_lines(crops):
-    engine=ocr_engine()
-    # RapidOCR 1.2 and 1.4 use different attribute names for the same recognizer.
-    read=getattr(engine,'text_recognizer',None) or getattr(engine,'text_rec',None)
-    ensure(callable(read),'离线识别器不支持逐行读取')
-    return read(crops)
 
 def steady_amount(shots,row,start,end):
     if shots is None or end-start>16:return False
