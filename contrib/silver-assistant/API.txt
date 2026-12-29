@@ -1,4 +1,4 @@
-白银之城 2.8.4   /   本机接口
+白银之城 2.8.5   /   本机接口
 
 本程序提供 Python、命令行和本机 HTTP 三种调用方式。它沿用了本机 MAA 的添加任务、启动、查询和停止流程。任务类型、参数和结果为本项目专用，不能直接加载 MaaCore.dll 或导入方舟关卡。
 参考 https://docs.maa.plus/zh-cn/protocol/
@@ -123,3 +123,11 @@ python -X utf8 api_cli.py run Prism --params '{"id":"SP2998"}'
 HuntProof 只读同编号裁图，拒绝 commit。linked 表示图片数量与摘要和当前任务记录相符。旧记录没有绑定校验时只提供回放结果。回放不重打，不更改任务或库存。
 Safe 仅处理本地有四位线索的地面锁箱。还需可靠的现场识别、入口标定和奖励模板。ChestRun 默认只选普通箱，safes=true 允许加入支持的锁箱。所有待核验交互仍会阻止自动重试。
 Prism 的控制仅测试光釜调查和登台，solved 固定为 false。GateView 和 GateAim 仅保留观察与水平对准逻辑。当前底图缺少 SP3555 标定，两个实机入口都已停用。均不能证明电门已打开或解谜奖励到账。
+
+图钉恢复 Recover
+
+python -X utf8 api_cli.py run Recover
+python -X utf8 api_cli.py run Recover --control --params '{"commit":true}'
+
+第一条预演，只检查是否有匹配的本机地图和角色标定文件。第二条在游戏已展开且处于探索时，从临河区莫戈街图钉东侧的直街步行到圆台。仅支持 SP3817 实测路段，x 3846–3967、y 443–465。定位、行走、角色核对均在本机执行。重新提交会读取最新位置和队员状态。遇障碍或战斗停止，不按 F、不跳跃、不传送、不用物品。
+recovery.before 与 after 依次列出一、二号位状态。recovered 只记录本次由力竭变为可用的位置。本来可用的队员不会重复计数。goal_met 表示靠近圆台且已核实两人均可用，不代表满血或全部四人均已恢复。

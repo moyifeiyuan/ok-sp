@@ -7,7 +7,7 @@ from client import ct,api,con,gui,Stop,down
 
 STATE=DATA/'任务摘要.json'
 CANCEL=DATA/'停止请求.json'
-OPS={'prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
+OPS={'recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
 
 def launch(op,ident,points):
     if op not in OPS:raise Stop('不支持的操作')
@@ -112,7 +112,7 @@ def worker(op,ident,encoded,ticket,pid):
             from party_plan import roster
             if ident not in roster() or not isinstance(points,list) or (len(points)!=1 and not (ident=='厄什栗' and len(points)==2 and points[0]==41 and points[1] is True)) or type(points[0])!=int or not 1<=points[0]<=99:
                 raise Stop('必须提供合法角色和目标等级')
-        elif op in ('book','locate','inspect','wolves','hunt','requirements','daily','claim','fight'):
+        elif op in ('recover','book','locate','inspect','wolves','hunt','requirements','daily','claim','fight'):
             if ident!='-' or points!=[]:raise Stop('参数不正确')
         elif op=='walk':at.resolve_walk(ident)
         elif ident not in at.db:raise Stop('未找到地图编号')
@@ -124,6 +124,9 @@ def worker(op,ident,encoded,ticket,pid):
                 write_json(WORLD/'电门视角.json',dict(ticket=ticket,**result))
                 state='对准' if result['aligned'] else '有偏差'
                 return f"{ident} {state}，横纵偏差 {result['offset']}，调整 {result['moves']} 次。未操作机关"
+            if op=='recover':
+                from recover_pin import run as recover
+                return recover(c,at,ticket)
             if op=='prism':return go_prism(c,at,ticket)
             if op=='hunt':
                 from wolf_hunt import run as hunt
@@ -153,7 +156,7 @@ def worker(op,ident,encoded,ticket,pid):
                 return fight(c) if op=='fight' else daily(c,op=='claim')
             if op!='locate':c.begin()
             return operate(c,op,at,ident,points)
-        if op in ('train','wolves','hunt','chests','puzzle','safe','prism'):
+        if op in ('recover','train','wolves','hunt','chests','puzzle','safe','prism'):
             from resumable import run_resumable,TaskReader
             result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op=='chests' else 480 if op in ('puzzle','safe','prism') else 960 if op in ('train','hunt') else 160)
         else:

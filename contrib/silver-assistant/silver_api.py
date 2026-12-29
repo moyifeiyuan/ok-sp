@@ -8,8 +8,8 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.8.4'
-TASKS={'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+VERSION='2.8.5'
+TASKS={'Recover':'recover','HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'HuntProof','GateView','Status','Map','Team','Locate'}
@@ -95,6 +95,16 @@ def snapshot():
 def process(at,name,p,cancel,control,notify):
     prepare(at,name,p)
     if name=='Status':return snapshot()
+    if name=='Recover':
+        import recover_pin as rp
+        import field_runner
+        try:rp.validate(at)
+        except Stop:matched=False
+        else:matched=True
+        if not p.get('commit'):
+            return dict(preview=True,task=name,id=rp.ID,map_match=matched,
+                        profile_present=field_runner.profile().is_file(),action='未发送输入',scope='仅临河区直街，确认一、二号位可用')
+        check(matched,'缺少临河区图钉底图')
     if name=='HuntProof':
         from wolf_hunt import review,Job
         ticket=p['ticket']
@@ -245,6 +255,11 @@ def process(at,name,p,cancel,control,notify):
     if name in ('GateView','GateAim'):
         view=get_json(WORLD/'电门视角.json') or {}
         if view.get('ticket')==ticket:data['gate']=view
+    if name=='Recover':
+        obj=get_json(WORLD/'图钉恢复.json') or {}
+        if obj.get('ticket')==ticket:data['recovery']=obj
+        data['goal_met']=data['stage']=='结束' and data.get('recovery',{}).get('stage')=='可用'
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='Locate':data['fix']=get_json(WORLD/'上次定位.json')
     return data
 

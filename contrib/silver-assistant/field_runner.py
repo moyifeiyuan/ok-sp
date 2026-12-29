@@ -47,6 +47,9 @@ def ready(c):
     if a.startswith('active'):return False
     c.hold(.2)
     b=state(c.grab(),refs)
+    if not a and b=='active4':
+        c.hold(.19)
+        if state(c.grab(),refs)=='active4':return False
     if b=='active4':raise Stop('备用跑图角色尚未连续确认')
     if b.startswith('active'):return False
     if not a or a!=b:raise Stop('未核实已标定的跑图角色，检查一、二号位后再继续')
