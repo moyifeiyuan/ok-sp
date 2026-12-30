@@ -145,9 +145,11 @@ class App:
         button(bottom,'导出',lambda:self.transfer(False),side='right')
         button(bottom,'导入',lambda:self.transfer(True),side='right')
         self.gatherbar=ttk.Frame(page)
-        label(self.gatherbar,'突破材料   ·   走到附近并核对自动入账，遇敌会停下。未核实拾取时不计入库存。',foreground=TEAL)
+        label(self.gatherbar,'突破材料   ·   核对自动入账，默认遇敌停止。',foreground=TEAL)
         button(self.gatherbar,'走访所选点',lambda:self.run('gather'))
         button(self.gatherbar,'同类巡采 3 处',lambda:self.run('gatherroute'))
+        self.gather_defend=tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.gatherbar,text='巡采时防卫一次（限街道三敌）',variable=self.gather_defend).pack(side='left',padx=5)
         self.wallbar=ttk.Frame(page)
         label(self.wallbar,'SP2471   ·   寻路并核对粉笔数字，回到箱前停下。',foreground=TEAL)
         button(self.wallbar,'核实墙面线索',lambda:self.run('wall'))
@@ -650,13 +652,13 @@ class App:
                 if reason:raise Stop(reason)
             if self.path:raise Stop('机关寻路自动选择路径。自定义途经点请用「走到附近」')
         if op=='book' and not (ROOT/'ordinary.npz').is_file():raise Stop('请先标定普通经验材料')
-        self.status.set('准备后台任务…  请保持鼠标不动')
+        self.status.set('准备后台任务…  '+('请保持游戏在后台' if op in ('gather','gatherroute') else '菜单点击时请保持鼠标不动'))
         self.r.update_idletasks()
         if op in ('gather','gatherroute'):
             from material_trip import target as selected_material
             if not self.selected:raise Stop('请在地图筛选突破材料后选点')
             selected_material(self.at,self.selected.id)
-            if op=='gatherroute':self.job=launch(op,'',[self.selected.name,3])
+            if op=='gatherroute':self.job=launch(op,'',[self.selected.name,3]+([True] if self.gather_defend.get() else []))
             else:self.job=launch(op,self.selected.id,[])
         elif op in ('chests','collect'):
             if not any(p.item in SIMPLE and p.walkable for p in self.at.db.values()):raise Stop('当前地图没有可巡查的宝箱点位，未发送输入')

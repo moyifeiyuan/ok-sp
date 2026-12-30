@@ -8,12 +8,12 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.12.0'
+VERSION='2.13.0'
 TASKS={'GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'ChestProof','HuntProof','GateView','Status','Map','Team','Locate'}
-KEYS={'GatherRoute':{'material','count'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+KEYS={'GatherRoute':{'material','count','defend'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
       'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
@@ -227,7 +227,7 @@ def process(at,name,p,cancel,control,notify):
             steps=['沿街寻路','探查狼人','确认战斗','核实铁血爪牙'])
     if name=='GatherRoute' and not p.get('commit'):
         import material_route
-        return dict(task=name,**material_route.preview(at,p['material'],p.get('count',3)))
+        return dict(task=name,defend=p.get('defend',False),**material_route.preview(at,p['material'],p.get('count',3)))
     if name=='Gather' and not p.get('commit'):
         from material_trip import preview
         return dict(preview=True,task=name,**preview(at,p.get('id')))
@@ -266,7 +266,7 @@ def process(at,name,p,cancel,control,notify):
     args=[p['max_level']] if name=='Train' else p.get('via',[])
     if name=='Train' and p.get('allow_blue'):args.append(True)
     if name=='Puzzle' and p.get('defend'):args=[True]
-    if name=='GatherRoute':args=[p['material'],p.get('count',3)]
+    if name=='GatherRoute':args=[p['material'],p.get('count',3)]+([True] if p.get('defend') else [])
     if name=='CollectAll':args=[p.get('count',3),p.get('safes',False)]
     if name=='ChestRun':
         args=[p.get('count',3),p.get('ids',[])]

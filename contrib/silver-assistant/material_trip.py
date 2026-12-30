@@ -13,6 +13,7 @@ import atlas_store as store
 from client import Stop
 import chest_run as ch
 import material_map as mm
+import material_transit as transit
 import oksp_chest as ui
 from oksp_receipt import LocalOCR
 from vision import exploring
@@ -135,7 +136,7 @@ def courtyard_stairs(at,f,m):
 def approach(at,f,m,*,allow_stairs=True):
     import material_path
     known=passage(at,f,m) or garden(at,f,m) or east_street(at,f,m)
-    if allow_stairs and not known:known=courtyard_stairs(at,f,m)
+    if allow_stairs and not known:known=courtyard_stairs(at,f,m) or transit.park(at,f,m) or transit.path(at,f,m)
     if known:return known
     if allow_stairs and m.id in GARDEN_IDS and (f.x<4494 or f.y<493):
         entry=ch.point(4548,514)
@@ -291,14 +292,15 @@ def archive(frames,early,key,ticket):
         if os.path.exists(handle.name):os.unlink(handle.name)
 
 
-def run(c,at,key,ticket):
+def run(c,at,key,ticket,*,resume_ticket=None):
     m=target(at,key)
     prior=saved()
     if prior.get('ticket')==ticket and prior.get('target')==key and prior.get('phase') in ('已靠近','入账已核实'):
         raise Stop('本次已经到访，未重复走近')
     c.begin()
     f=ch.position(c,walk_only=True)
-    if f.distance(m)>420:raise Stop('材料距离超过 420 地图像素，未走位')
+    if f.distance(m)>420 and not transit.resumable(at,f,m,prior,resume_ticket or ticket):
+        raise Stop('材料距离超过 420 地图像素，未走位')
     ocr=LocalOCR()
     before=c.grab()
     if not exploring(before):raise Stop('未核实大世界画面，未走位')
@@ -324,7 +326,9 @@ def run(c,at,key,ticket):
            reroutes=0,interacted=False,verified=False,baseline_clear=empty,start=[f.x,f.y],last=[f.x,f.y])
     if prior.get('target')==key and prior.get('phase')=='寻路':
         d['resumed_from']=prior.get('ticket')
-        if prior.get('ticket')==ticket:
+        if prior.get('ticket') in (ticket,resume_ticket or ticket):
+            if prior.get('transit'):
+                d.update(transit=True,start=prior['start'],street_reached=bool(prior.get('street_reached')))
             d['steps']=prior['steps']
             d['reroutes']=prior.get('reroutes',0)
             d['target_reroutes']=prior.get('target_reroutes',0)
@@ -339,9 +343,25 @@ def run(c,at,key,ticket):
             c.log('使用本机通路或连续障碍绕行方案')
             d['exit_points']=len(line)
             try:
+                if transit.available(at,m) and line==transit.path(at,f,m):
+                    d['transit']=True
+                    ch.checkpoint(d)
+                    n=max(0,len(line)-len(transit.STREET))
+                    if n:
+                        f=ch.follow(c,m,f,d,line[:n],precise=True)
+                        line=line[n:]
+                        if f.distance(ch.point(*transit.DESCENT[-1]))<=4:
+                            d['street_reached']=True
+                            ch.checkpoint(d)
+                    while len(line)>1:
+                        exact=transit.landing(line[0])
+                        stop=1
+                        while stop<len(line)-1 and transit.landing(line[stop])==exact:stop+=1
+                        f=ch.follow(c,m,f,d,line[:stop],precise=exact)
+                        line=line[stop:]
                 stairs=m.id in GARDEN_IDS and tuple((p.x,p.y) for p in line[-len(STAIRS):])==STAIRS
                 precise=len(STAIRS)+1 if stairs else 1
-                if len(line)>(10 if stairs else 8):
+                if len(line)>(10 if stairs else 8) and line!=transit.park(at,f,m):
                     f=ch.follow(c,m,f,d,line[:-precise])
                     line=line[-precise:]
                 f=ch.follow(c,m,f,d,line,precise=True)
@@ -369,7 +389,7 @@ def run(c,at,key,ticket):
     # One small step at a time, never chase a missed position through a hedge.
     for _ in range(2):
         gap=end.distance(m)
-        if gap<=1.85 or d['steps']>=64 or not exploring(frames[-1]):break
+        if gap<=1.85 or d['steps']>=ch.material_limit(d) or not exploring(frames[-1]):break
         if ui.read_items(frames[-1],ocr).kind==ui.SHOWN:break
         c.walk(end.direction(m),max(.09,min(.22,(gap-.8)/16)))
         d['steps']+=1

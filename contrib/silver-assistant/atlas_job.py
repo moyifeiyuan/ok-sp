@@ -126,8 +126,9 @@ def worker(op,ident,encoded,ticket,pid):
                 raise Stop('无效的机关寻路参数')
         elif op=='gatherroute':
             import material_route
-            if ident!='-' or type(points)!=list or len(points)!=2:raise Stop('路线参数异常')
-            material_route.validate(*points)
+            if (ident!='-' or type(points)!=list or len(points) not in (2,3)
+                    or (len(points)==3 and points[2] is not True)):raise Stop('路线参数异常')
+            material_route.validate(*points[:2])
         elif op=='gather':
             import material_trip
             if points!=[]:raise Stop('不接受自定义路线')
@@ -172,7 +173,7 @@ def worker(op,ident,encoded,ticket,pid):
             if op=='wall':return run_wall(c,at,at.db[ident],ticket)
             if op=='safe':return run_safe(c,at,at.db[ident],ticket)
             if op=='puzzle':return approach_puzzle(c,at,at.db[ident],ticket,defend=bool(points))
-            if op=='gatherroute':return material_route.run(c,at,*points,ticket)
+            if op=='gatherroute':return material_route.run(c,at,*points[:2],ticket,defend=len(points)==3)
             if op=='gather':return material_trip.run(c,at,ident,ticket)
             if op=='collect':return collection.run(c,at,*points,ticket)
             if op=='chests':return collect(c,at,*points[:2],ticket=ticket,safes=points[2] if len(points)>2 else False)
@@ -209,7 +210,7 @@ def worker(op,ident,encoded,ticket,pid):
             if op=='gateview':
                 from bg_capture import Reader
                 reader=Reader
-            if op=='gateaim':
+            if op in ('gateaim','walk'):
                 from resumable import TaskReader
                 reader=TaskReader
             with reader(stop,report,timeout=65 if op in ('gateview','gateaim') else 150) as c:result=action(c)

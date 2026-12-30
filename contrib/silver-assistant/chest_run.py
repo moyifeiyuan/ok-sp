@@ -288,6 +288,12 @@ def passed_corner(f,goal,nxt):
     x,y=f.x-goal.x,f.y-goal.y
     return (x*dx+y*dy)/length>=4.5 and abs(x*dy-y*dx)/length<=4.5
 
+def material_limit(report):
+    # The surveyed terrace exit gets a small additional street budget only
+    # after confirming the landing. Collisions still share the same two retries.
+    return 96 if report.get('transit') and report.get('street_reached') else 64
+
+
 def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
     keys=['D','SD','S','SA','A','WA','W','WD']
     for idx,goal in enumerate(line):
@@ -317,7 +323,7 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
             if ready(c):
                 f=position(c,f,walk_only=True)
                 continue
-            if report.get('mode')=='material' and report['steps']>=64:
+            if report.get('mode')=='material' and report['steps']>=material_limit(report):
                 raise Blocked('材料路线超过步数上限')
             gap=f.distance(m)
             if 14<=gap<=55:report['approach']=[f.x,f.y]
