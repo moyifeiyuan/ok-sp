@@ -67,6 +67,8 @@ class BackgroundTests(TestCase):
         f.lock=threading.Lock()
         f.ready=threading.Event()
         f.size=(24,10)
+        f.crops={f.size:(0,0)}
+        f.frame_size=None
         f.stamp=None
         f.image=None
         f.problem=''

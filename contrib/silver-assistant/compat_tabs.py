@@ -5,7 +5,7 @@ References and test cases are recorded in the local background-click report.
 from contextlib import contextmanager
 from client import Stop,gui,api,con,down,win32process
 from tab_check import (TabCheck,checked,labels,capture_state,_thread_state,identify,exploring,
-                       DAILY,TRAIN,TARGET,steady,press_evidence,validate_switch,BUTTONS)
+                       DAILY,TRAIN,TARGET,steady,steady_hover,press_evidence,validate_switch,BUTTONS)
 from background import packed
 from bg_pointer import same_game,unchanged,stable,menu,is_gift
 from menu_shield import align
@@ -71,9 +71,36 @@ class CompatCheck(TabCheck):
         state=capture_state(self)
         self.log('已核实前台、键盘焦点及桌面指针位置未变')
         if state[0]:raise Stop('游戏还在捕获鼠标，未继续')
+    @contextmanager
+    def _tab_app(self):
+        # Only the reversible tab test needs an application-state notification.
+        # No desktop activation or global input. Always pair with the original HWND.
+        self.guard_pointer()
+        tid=win32process.GetWindowThreadProcessId(self.front)[0]
+        if not tid or gui.GetForegroundWindow()!=self.front:raise Stop('前台窗口变化')
+        try:
+            self._app_message(True,tid)
+            self.hold(.18)
+            yield
+        finally:
+            if same_game(self) and gui.GetForegroundWindow()!=self.hwnd:
+                self._app_message(False,tid)
+
+    def _app_message(self,active,tid):
+        if active:self.guard_pointer()
+        if not same_game(self):raise Stop('游戏窗口变化')
+        front=gui.GetForegroundWindow()
+        if not front or win32process.GetWindowThreadProcessId(front)[1]==self.pid:
+            raise Stop('前台窗口变化，停止菜单通知')
+        try:gui.PostMessage(self.hwnd,con.WM_ACTIVATEAPP,int(active),tid)
+        except gui.error as exc:raise Stop('游戏未收到菜单通知') from exc
+
     def click_tab(self,a,source,dest):
         if (source,dest) not in ((DAILY,TRAIN),(TRAIN,DAILY)):raise Stop('只允许校验相邻页签')
         self.guard_pointer()
+        if any(getattr(self,'borders',())):
+            with self._tab_app():
+                return self._click(a,TARGET[dest],dest,lambda b:steady_hover(a,b,source,dest))
         return self._click(a,TARGET[dest],dest,lambda b:steady(a,b,source))
 
     def align_reward(self,a,p,w):
@@ -92,6 +119,11 @@ class CompatCheck(TabCheck):
         x,y=self.point(point)
         lp=packed(x,y)
         with self.interval(),align(self,a,point):
+            if any(getattr(self,'borders',())):
+                # Let the decorated client finish moving before sampling hover.
+                self.hold(.10)
+                self.post(con.WM_MOUSEMOVE,0,lp)
+                self.hold(.065)
             self.post(con.WM_MOUSEMOVE,con.MK_LBUTTON,lp)
             self.hold(.012)
             b=self.frames.next(self.check,.5)

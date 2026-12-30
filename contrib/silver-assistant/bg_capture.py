@@ -2,6 +2,42 @@
 import sys
 from client import ROOT,Stop,cv2,threading,time,gui,matches,open_game_window,rect,down,con,win32process,permission_issue
 
+def borders(hwnd,box):
+    """Signed offsets from physical client coordinates to SetWindowPos coordinates."""
+    outer=gui.GetWindowRect(hwnd)
+    offsets=tuple(x-y for x,y in zip(outer,box))
+    l,t,r,b=offsets
+    if l>0 or t>0 or r<0 or b<0:
+        raise Stop('游戏外框与客户区不匹配')
+    return offsets
+
+def window_box(box,offsets):
+    return tuple(x+y for x,y in zip(box,offsets))
+
+def visible_frame(hwnd):
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    bounds=wt.RECT()
+    try:
+        status=ct.windll.dwmapi.DwmGetWindowAttribute(
+            wt.HWND(hwnd),9,ct.byref(bounds),ct.sizeof(bounds))  # DWMWA_EXTENDED_FRAME_BOUNDS
+    except OSError:
+        return None
+    if status==0:return bounds.left,bounds.top,bounds.right,bounds.bottom
+
+def crop_offsets(box,*frames):
+    """Index only measured frame sizes. Never estimate the height of a caption."""
+    x,y,u,v=box
+    result={}
+    for frame in (box,*frames):
+        if frame is None:continue
+        l,t,r,b=frame
+        if not (l<=x<u<=r and t<=y<v<=b):continue
+        size=r-l,b-t
+        offset=x-l,y-t
+        result[size]=offset if result.get(size,offset)==offset else None
+    return result
+
 class WindowFrames:
     _sampler=None
 
@@ -20,6 +56,11 @@ class WindowFrames:
         if lib not in sys.path: sys.path.append(lib)
         from windows_capture import WindowsCapture
         self.size=size
+        box=rect(hwnd)
+        if size!=(box[2]-box[0],box[3]-box[1]):raise Stop('游戏客户区尺寸变化')
+        self.crops=crop_offsets(box,gui.GetWindowRect(hwnd),visible_frame(hwnd))
+        if rect(hwnd)!=box:raise Stop('初始化时游戏窗口发生变化')
+        self.frame_size=None
         self.serial=0
         self.stamp=None
         self.problem=''
@@ -37,16 +78,24 @@ class WindowFrames:
 
     def receive(self,frame,control):
         try:
-            if (frame.width,frame.height)!=self.size:
-                raise Stop('后台画面与客户区尺寸不符。请使用 16∶9 无边框模式')
+            size=frame.width,frame.height
+            offset=self.crops.get(size)
+            if offset is None or frame.frame_buffer.shape!=(size[1],size[0],4):
+                raise Stop('后台画面与客户区或窗口边框尺寸不符，停止取帧')
+            x,y=offset
+            w,h=self.size
+            pixels=frame.frame_buffer[y:y+h,x:x+w]
             with self.lock:
                 if self.stamp is not None and frame.timespan<=self.stamp: return
+                if self.frame_size is not None and self.frame_size!=size:
+                    raise Stop('后台采集尺寸变化，请重新开始任务')
+                self.frame_size=size
                 self.stamp=frame.timespan
                 self.serial+=1
                 if self._sampler is not None:
-                    self._sampler(frame.frame_buffer,time.monotonic())
+                    self._sampler(pixels,time.monotonic())
                 if self.image is None:
-                    self.image=frame.frame_buffer.copy()
+                    self.image=pixels.copy()
                 self.ready.set()
         except Exception as exc:
             self.problem=str(exc)
@@ -88,6 +137,7 @@ class Reader:
         if not self.hwnd: raise Stop('需打开唯一的白银之城窗口，不能最小化。可让其他窗口遮住游戏')
         self.pid=win32process.GetWindowThreadProcessId(self.hwnd)[1]
         self.box=rect(self.hwnd)
+        self.borders=borders(self.hwnd,self.box)
         self.size=self.box[2]-self.box[0],self.box[3]-self.box[1]
         self.check()
         self.frames=WindowFrames(self.hwnd,self.size)
@@ -103,6 +153,8 @@ class Reader:
             raise Stop('游戏已最小化、移动、关闭或重启，停止后台任务')
         if win32process.GetWindowThreadProcessId(front)[1]==self.pid:
             raise Stop('游戏处于前台，后台模式已停止。请在其他窗口使用时运行')
+        if borders(self.hwnd,self.box)!=self.borders:
+            raise Stop('游戏边框发生变化，停止后台任务')
     def sleep(self,sec):
         end=time.monotonic()+sec
         while True:

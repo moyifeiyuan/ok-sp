@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import time
 from client import gui,api,con,down,rect,win32process,Stop,ct
+from bg_capture import window_box
 from bg_probe import Direct,menu,identify,stable,packed,open_daily,POPUPS
 from background import reward_key
 from vision import same_spot,lit_gift,TIERS,cv2,np,CLAIM,score
@@ -15,7 +16,9 @@ def distance(a,b):
 def client_point(point,size):
     x,y=point
     if not (0<x<1920 and 0<y<1080): raise Stop('目标不在游戏内')
-    return round(x*size[0]/1920),round(y*size[1]/1080)
+    px,py=round(x*size[0]/1920),round(y*size[1]/1080)
+    if not (0<=px<size[0] and 0<=py<size[1]):raise Stop('缩放后目标超出客户区')
+    return px,py
 
 def shifted_box(cursor,point,size):
     x,y=cursor
@@ -64,13 +67,21 @@ def same_game(c):
 
 def move_only(c,box):
     if not same_game(c): raise Stop('原游戏窗口已关闭')
-    gui.SetWindowPos(c.hwnd,0,box[0],box[1],0,0,FLAGS)
+    outer=window_box(box,getattr(c,'borders',(0,0,0,0)))
+    c._placement_box=box
+    gui.SetWindowPos(c.hwnd,0,outer[0],outer[1],0,0,FLAGS)
 
 def at_box(c,box):
-    return gui.GetWindowRect(c.hwnd)==box and rect(c.hwnd)==box
+    outer=window_box(box,getattr(c,'borders',(0,0,0,0)))
+    return gui.GetWindowRect(c.hwnd)==outer and rect(c.hwnd)==box
 
 def restore(c,origin):
     if not same_game(c): return
+    # If the game changed display mode or the user moved the window, don't
+    # pull a different layout back to a stale position.
+    target=getattr(c,'_placement_box',None)
+    if target and not at_box(c,origin) and not at_box(c,target):
+        raise Stop('窗口位置或尺寸被更改，未恢复旧布局')
     for _ in range(2):
         try:
             if at_box(c,origin): return
@@ -96,7 +107,7 @@ def under_pointer(c,point):
     c.verify()
     origin=c.box
     if not at_box(c,origin) or ct.windll.user32.IsZoomed(c.hwnd):
-        raise Stop('请使用单屏无边框窗口，尺寸或窗口边框不匹配')
+        raise Stop('请用未最大化的普通窗口或无边框窗口，并保持尺寸不变')
     front,anchor=wait_still(c)
     pixel=client_point(point,c.size)
     target=shifted_box(anchor,point,c.size)
