@@ -240,7 +240,7 @@ def approach(c,at,m,ticket):
     line=entrance(m)
     inside=bool(line and f.distance(m)<=64 and tracked(c.grab()))
     if not inside:
-        ch.approach_puzzle(c,at,m,ticket)
+        ch.approach_puzzle(c,at,m,ticket,check_lock=False)
         f=ch.position(c,walk_only=True)
         if not line or f.distance(m)>7 or prompt(c.grab(),m):return f
         inside=tracked(c.grab())
@@ -297,8 +297,54 @@ def refine(c,m,f):
         previous=d
     return f
 
+def survey_arrival(c,m,f):
+    """Read-only lock check after navigation. Never start a dial or press F."""
+    import indoor_lock
+    def distance():
+        readings=[]
+        for zoom in (1.5,1.8,1.6):
+            a=c.grab()
+            ensure(exploring(a),'锁箱复核时已离开探索')
+            d=indoor_lock.range_of(a,zoom)
+            if d is not None:readings.append(d)
+            if len(readings)>1 and len(set(readings))>1:return None
+            c.hold(.12)
+        return readings[0] if len(readings)>=2 else None
+
+    meters=distance()
+    if meters is not None and 1<=meters<=5 and not prompt(c.grab(),m):
+        f=refine(c,m,f)
+        ensure(f.distance(m)<=7,'微调后偏离目标，未记录抵达')
+        meters=distance()
+    verified=False
+    if meters is not None and meters<=4:
+        verified=ch.opening(c,m,f,detect=prompt)
+    g=ch.position(c,f,walk_only=True)
+    ensure(g.distance(f)<2 and g.distance(m)<=7,'锁箱位置变化，未记录抵达')
+    status=('距离未核实' if meters is None else '复核楼层' if meters>4 else
+            '到附近' if verified else '交互未核实')
+    return g,dict(map_pixels=round(g.distance(m),2),meters=meters,status=status,
+                  prompt_verified=verified,interacted=False,solved=False)
+
+def pending_reason():
+    """Inspect the shared journal before a different lockbox can replace it."""
+    path=store.WORLD/'锁箱任务.json'
+    if not path.exists():return ''
+    try:record=json.loads(path.read_text('utf-8-sig'))
+    except (ValueError,OSError):return '锁箱记录无法读取，已保留原记录'
+    if not isinstance(record,dict) or not isinstance(record.get('target'),str) or not record.get('phase'):
+        return '锁箱记录格式异常，已保留原记录'
+    key=record['target']
+    status=store.progress().get(key)
+    if (status in ('操作待定','待核验') or
+            (record['phase'] in ('准备交互','转盘','待核验') and status!='已确认')):
+        return '上次锁箱 '+key+' 尚待核验，未启动新的锁箱交互'
+    return ''
+
 def run(c,at,m,ticket,*,before=None):
     validate(m)
+    reason=pending_reason()
+    ensure(not reason,reason)
     ensure(store.progress().get(m.id) not in ch.FINAL,'锁箱已处理或交互尚未核验')
     report=dict(ticket=ticket,target=m.id)
     def save(phase,**fields):

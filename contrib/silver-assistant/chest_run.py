@@ -996,7 +996,7 @@ def grid_arrival(c,f,m):
     status='距离未核实' if meters is None else '复核楼层' if meters>4 else '到附近'
     return g,dict(map_pixels=round(g.distance(m),2),meters=meters,status=status,solved=False)
 
-def approach_puzzle(c,at,m,ticket,*,defend=False):
+def approach_puzzle(c,at,m,ticket,*,defend=False,check_lock=True):
     """No puzzle input or F. Combat requires explicit opt-in and a verified encounter."""
     ensure(type(defend) is bool,'接战选项无效')
     from atlas_guide import is_puzzle
@@ -1023,6 +1023,17 @@ def approach_puzzle(c,at,m,ticket,*,defend=False):
             f=travel(c,m,f,d)
         ensure(f.distance(m)<=7,'未稳定接近机关，已停止')
         ensure(progress().get(m.id) not in FINAL,'目标状态已改变')
+        if m.item=='chest_safe' and check_lock:
+            from safe_task import survey_arrival
+            f,check=survey_arrival(c,m,f)
+            ensure(progress().get(m.id) not in FINAL,'目标状态已改变')
+            d.update(lockbox=check,phase=check['status'],last=[f.x,f.y])
+            checkpoint(d)
+            if not check['prompt_verified']:
+                mark(m.id,'受阻')
+                return m.id+' 已到平面坐标，'+check['status']+'。未交互'
+            mark(m.id,'到附近')
+            return f"{m.id} 已核实保险箱提示和任务距离 {check['meters']} 米，未按 F、未开箱"
         if m.item=='explore_grid':
             f,check=grid_arrival(c,f,m)
             ensure(progress().get(m.id) not in FINAL,'目标状态已改变')

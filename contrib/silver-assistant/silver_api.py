@@ -8,7 +8,7 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.9.0'
+VERSION='2.9.1'
 TASKS={'RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
@@ -54,6 +54,10 @@ def prepare(at,name,p):
         if name=='Safe':
             from safe_task import validate as validate_safe
             validate_safe(at.db[ident])
+            if p.get('commit'):
+                from safe_task import pending_reason
+                reason=pending_reason()
+                check(not reason,reason)
         if p.get('commit'):
             check(at.db[ident].walkable,'仅已核实的地面点支持寻路')
             check(progress().get(ident) not in ('已确认','操作待定','待核验'),'已处理或需要核验')
@@ -155,6 +159,8 @@ def process(at,name,p,cancel,control,notify):
         guide=details(at,at.db[p['id']],progress())
         if p.get('commit') is not True:
             data=dict(preview=True,task=name,action='未发送输入',puzzle=guide)
+            if name=='Puzzle' and at.db[p['id']].item=='chest_safe':
+                data['arrival_check']='任务距离至少两帧一致且无冲突，不超过 4 米，另需唯一保险箱提示。未按 F'
             if name=='Puzzle' and at.db[p['id']].item=='explore_grid':
                 data['arrival_check']='连续两帧电网任务距离相同，且不超过 4 米。仅确认接近'
             if name=='Puzzle':data['max_encounters']=int(guide['can_walk'] and p.get('defend',False))
@@ -169,6 +175,12 @@ def process(at,name,p,cancel,control,notify):
                     street_calibrated=ready,can_start=guide['can_walk'] and ready)
                 guide.update(auto_solve=data['can_start'])
                 if not ready:guide['action']='缺少本机街道标定，无法从街道自动登台'
+            if name=='Safe':
+                from safe_task import pending_reason
+                reason=pending_reason()
+                if reason:
+                    data.update(can_start=False,blocked_reason=reason)
+                    guide.update(auto_solve=False,action=reason)
             if guide['can_walk']:
                 from chest_run import point,itinerary
                 import chest_routes as paths
