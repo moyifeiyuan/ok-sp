@@ -8,12 +8,12 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.14.0'
-TASKS={'GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+VERSION='2.15.0'
+TASKS={'GridLift':'gridlift','GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'ChestProof','HuntProof','GateView','Status','Map','Team','Locate'}
-KEYS={'GatherRoute':{'material','count','defend'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+KEYS={'GridLift':{'id'},'GatherRoute':{'material','count','defend'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
       'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
@@ -25,6 +25,12 @@ def prepare(at,name,p):
     check(all(k in allowed for k in p),'不支持的参数')
     for k in ('commit','hide_done','route','defend'):
         if k in p:check(type(p[k]) is bool,k+' 必须为布尔值')
+    if name=='GridLift':
+        import grid_lift
+        check(p.get('id')==grid_lift.TARGET,'请选择北教堂区 SP2283')
+        point=at.db.get(grid_lift.TARGET)
+        grid_lift.validate(point)
+        if p.get('commit'):grid_lift.permitted(point)
     if name=='WallClue':
         from wall_clue import validate as validate_wall
         ident=p.get('id')
@@ -116,6 +122,11 @@ def snapshot():
 def process(at,name,p,cancel,control,notify):
     prepare(at,name,p)
     if name=='Status':return snapshot()
+    if name=='GridLift' and not p.get('commit'):
+        import grid_lift
+        return dict(preview=True,task=name,target=p['id'],action='未发送输入',solved=False,collected=False,
+                    key_configured=(WORLD/'升跃按键.npz').is_file(),last_phase=grid_lift.record().get('phase'),
+                    scope='仅从装置旁升到上层，离开电网事件范围。不会解谜或开箱')
     if name=='WallClue' and not p.get('commit'):
         import wall_clue
         status=wall_clue.saved()
@@ -300,6 +311,13 @@ def process(at,name,p,cancel,control,notify):
         obs=material_trip.saved()
         if obs.get('ticket')==ticket and obs.get('target')==ident:data['gather']=obs
         data['goal_met']=data['stage']=='结束' and material_trip.complete(obs,ident,ticket)
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
+    if name=='GridLift':
+        import grid_lift
+        d=grid_lift.record()
+        if d.get('ticket')==ticket:data['lift']=d
+        data.update(solved=False,collected=False,
+                    goal_met=data['stage']=='结束' and grid_lift.complete(d,ticket))
         if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='WallClue':
         import wall_clue

@@ -40,24 +40,29 @@ def drift(c,f,q,allowed,*,tol=3.5,limit=6):
     if f.distance(q)<tol:return f
     visible=observer()
     ensure(allowed(f) and allowed(q) and f.distance(q)<48,'超出局部校正区域')
-    c.world()
-    c.button('R',True)
-    try:
-        c.hold(.75)
-        f=locate(c,visible,f)
-        for _ in range(limit):
-            d=f.distance(q)
-            if d<tol:break
-            ensure(allowed(f),'偏离操作区域')
-            key=f.direction(q)
-            c._move(key,min(3.45,max(.12,(d-.95)/3.85)),visible,.128)
-            c.hold(.31)
-            now=locate(c,visible,f)
-            c.log(f'观察横移 {key} {now.x},{now.y} 角度 {now.angle}')
-            f=now
-            if f.distance(q)>d-.72:break
-    finally:
-        c.button('R',False)
+    from contextlib import nullcontext
+    window=getattr(type(c),'scene_interval',None)
+    with window(c) if window else nullcontext():
+        c.world()
+        try:
+            c.button('R',True)
+            c.hold(.75)
+            old=f
+            f=locate(c,visible,old)
+            ensure(f.distance(old)<3 and allowed(f),'观察前位置变化')
+            for _ in range(limit):
+                d=f.distance(q)
+                if d<tol:break
+                ensure(allowed(f),'偏离操作区域')
+                key=f.direction(q)
+                c._move(key,min(3.45,max(.12,(d-.95)/3.85)),visible,.128)
+                c.hold(.31)
+                now=locate(c,visible,f)
+                c.log(f'观察横移 {key} {now.x},{now.y} 角度 {now.angle}')
+                f=now
+                if f.distance(q)>d-.72:break
+        finally:
+            c.button('R',False)
     c.hold(.72)
     now=ch.position(c,f,walk_only=True)
     ensure(allowed(now) and now.distance(f)<4,'退出观察后位置变化')

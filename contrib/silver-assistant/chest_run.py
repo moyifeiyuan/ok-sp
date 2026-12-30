@@ -1057,11 +1057,18 @@ def grid_distance(page,*,minimum=.61):
     hit=re.fullmatch(r'(0|[1-9][0-9]?)m',distance[0].s)
     return int(hit[1]) if hit else None
 
+def grid_departure(frame):
+    # The objective can remain visible while the event exit message is on screen.
+    scene=Page(words(frame,(726,873,1203,943),2.1))
+    scene.guard()
+    return bool(scene.find('离开突发事件区域',region=(931,895,991,929),minimum=.74))
+
 def grid_arrival(c,f,m):
     reads=[]
     for scale,zoom in ((1.55,1.5),(2.5,3.)):
         a=c.grab()
         ensure(exploring(a),'到达后已离开探索界面')
+        ensure(not grid_departure(a),'已离开突发事件区域，未记录电网距离')
         page=Page(words(a,(8,372,553,589),scale))
         full=grid_distance(page)
         # The small gold distance may be missing when the description splits on foliage.

@@ -74,7 +74,7 @@ class CompatCheck(TabCheck):
         if state[0]:raise Stop('游戏还在捕获鼠标，未继续')
     @contextmanager
     def _tab_app(self):
-        # Only the reversible tab test needs an application-state notification.
+        # Tab checks and observation strafing pair application-state notifications.
         # No desktop activation or global input. Always pair with the original HWND.
         self.guard_pointer()
         tid=win32process.GetWindowThreadProcessId(self.front)[0]

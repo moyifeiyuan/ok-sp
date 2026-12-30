@@ -243,6 +243,7 @@ class PuzzleTests(MapCase):
 class GridArrivalTests(MapCase):
     def setUp(self):
         super().setUp()
+        self.exit_notice=self.enterContext(patch.object(cr,'grid_departure',return_value=False))
         from dataclasses import replace
         self.m=replace(self.at.db['GT0002'],id='GR0001',floor='surface')
         self.at.db[self.m.id]=self.m
@@ -253,6 +254,12 @@ class GridArrivalTests(MapCase):
     def lines(distance='6m'):
         return [Word('关闭故障电网',169,423,.85),Word('使用液银操控，将电激核心搬运到指',272,464,.92),
                 Word(distance,109,522,.65),Word('按下重置',169,553,.72)]
+
+    def test_departure_vetoes_stale_grid(self):
+        self.exit_notice.side_effect=[False,True]
+        with patch.object(cr,'exploring',return_value=True),patch.object(cr,'words',side_effect=[self.lines('3m'),[]]):
+            with self.assertRaisesRegex(Stop,'离开突发事件区域'):cr.grid_arrival(self.c,self.f,self.m)
+        self.c.tap.assert_not_called()
 
     def test_grid_distance(self):
         def read(seq):return cr.grid_distance(cr.Page(seq))
