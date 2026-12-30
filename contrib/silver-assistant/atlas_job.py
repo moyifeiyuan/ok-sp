@@ -7,7 +7,7 @@ from client import ct,api,con,gui,Stop,down
 
 STATE=DATA/'任务摘要.json'
 CANCEL=DATA/'停止请求.json'
-OPS={'gridcore','gridlift','gatherroute','gather','collect','wall','river','recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
+OPS={'gridcanopy','gridcore','gridlift','gatherroute','gather','collect','wall','river','recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
 
 def launch(op,ident,points):
     if op not in OPS:raise Stop('不支持的操作')
@@ -26,6 +26,11 @@ def launch(op,ident,points):
 
 def outcome(op,ident,ticket,exc=None):
     # Check durable state even on exceptions between input and receipt.
+    if op=='gridcanopy':
+        import grid_canopy
+        d=grid_canopy.record()
+        if d.get('phase')=='上伞待核验':return '待核验'
+        if exc is None and not grid_canopy.complete(d,ticket):return '目标未达'
     if op=='gridcore' and exc is None:
         import grid_core
         if not grid_core.complete(grid_core.record(),ticket):return '目标未达'
@@ -115,7 +120,7 @@ def worker(op,ident,encoded,ticket,pid):
             from gate_view import validate as validate_gate,run as gate_run
             if points!=[] or ident not in at.db:raise Stop('无效的电门参数')
             validate_gate(at.db[ident])
-        elif op in ('gridcore','gridlift'):
+        elif op in ('gridcanopy','gridcore','gridlift'):
             import grid_lift
             if points!=[] or ident!=grid_lift.TARGET:raise Stop('无效的教堂电网参数')
             grid_lift.permitted(at.db.get(ident))
@@ -184,6 +189,9 @@ def worker(op,ident,encoded,ticket,pid):
             if op=='recover':
                 from recover_pin import run as recover
                 return recover(c,at,ticket)
+            if op=='gridcanopy':
+                import grid_canopy
+                return grid_canopy.run(c,at,ticket)
             if op=='gridcore':
                 import grid_core
                 return grid_core.run(c,at,ticket)
@@ -221,7 +229,7 @@ def worker(op,ident,encoded,ticket,pid):
                 return fight(c) if op=='fight' else daily(c,op=='claim')
             if op!='locate':c.begin()
             return operate(c,op,at,ident,points)
-        if auto_walk or op in ('gridcore','gridlift','gatherroute','gather','wall','river','recover','train','wolves','hunt','collect','chests','puzzle','safe','prism'):
+        if auto_walk or op in ('gridcanopy','gridcore','gridlift','gatherroute','gather','wall','river','recover','train','wolves','hunt','collect','chests','puzzle','safe','prism'):
             from resumable import run_resumable,TaskReader
             result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op in ('chests','collect') else 480 if op in ('wall','puzzle','safe','prism') else 960 if op in ('train','hunt','river','gatherroute') else 160)
         else:

@@ -151,8 +151,9 @@ class App:
         self.gather_defend=tk.BooleanVar(value=False)
         ttk.Checkbutton(self.gatherbar,text='巡采时防卫一次（限街道三敌）',variable=self.gather_defend).pack(side='left',padx=5)
         self.corebar=ttk.Frame(page)
-        label(self.corebar,'SP2283   ·   从北梯或内院观察金色方块，只校正水平方向。',foreground=TEAL)
+        label(self.corebar,'SP2283   ·   北梯和内院可观察方块，上层可走西台。',foreground=TEAL)
         button(self.corebar,'定位脚手架方块',lambda:self.run('gridcore'))
+        button(self.corebar,'从上层走到西侧伞面',lambda:self.run('gridcanopy'))
         self.wallbar=ttk.Frame(page)
         label(self.wallbar,'SP2471   ·   寻路并核对粉笔数字，回到箱前停下。',foreground=TEAL)
         button(self.wallbar,'核实墙面线索',lambda:self.run('wall'))
@@ -643,12 +644,12 @@ class App:
             local_image()
             if op=='gateaim' and progress().get(self.selected.id) in ('操作待定','待核验','已确认'):
                 raise Stop('已处理或需要核验')
-        if op in ('gridcore','wall','safe','puzzle'):
+        if op in ('gridcanopy','gridcore','wall','safe','puzzle'):
             from atlas_guide import is_puzzle
             m=self.selected
             if not m or not is_puzzle(m) or not m.walkable:raise Stop('请选择已核实的地面机关或游戏锁箱')
             if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('已处理或需要核实')
-            if op=='gridcore':
+            if op in ('gridcore','gridcanopy'):
                 from grid_lift import permitted
                 permitted(m)
             if op=='wall':
@@ -679,7 +680,7 @@ class App:
                 if not info['can_start']:raise Stop(info['blocked_reason'])
                 self.job=launch(op,'',[int(n),self.safes.get()])
             else:self.job=launch(op,'',[int(n),[],self.safes.get()])
-        elif op in ('gridcore','wall','puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
+        elif op in ('gridcanopy','gridcore','wall','puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
         elif op=='train':
             if not self.goal.get().isdigit() or not 1<=int(self.goal.get())<=99 or self.who.get() not in self.levels:
                 raise Stop('请指定已拥有角色及目标等级')

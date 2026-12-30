@@ -21,6 +21,12 @@ def reference():
 def lift_key(a,ref):
     roi=a[284:780,340:1520]
     resp=cv2.matchTemplate(roi,ref,cv2.TM_CCOEFF_NORMED)
+    # The floating prompt can be rasterized between screen pixels. Compare
+    # the four half-pixel phases across the whole ROI, including competitors.
+    for dx,dy in ((.5,0),(0,.5),(.5,.5)):
+        phase=cv2.warpAffine(ref,np.float32([[1,0,dx],[0,1,dy]]),(24,23),
+                             flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REPLICATE)
+        np.maximum(resp,cv2.matchTemplate(roi,phase,cv2.TM_CCOEFF_NORMED),out=resp)
     _,v,_,(x,y)=cv2.minMaxLoc(resp)
     if v<.88:return
     resp[max(y-9,0):y+10,max(x-9,0):x+10]=0

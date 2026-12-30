@@ -47,6 +47,10 @@ def stair_anchor(frame):
     ensure(path.is_file() and path.resolve()==path and path.stat().st_size<=420000,'缺少教堂北侧石阶标定')
     with np.load(path,allow_pickle=False) as data:t=data['steps']
     ensure(t.dtype==np.uint8 and t.shape==(420,927),'北侧石阶标定无效')
+    return landmark(frame,t,(858,350),360)
+
+
+def landmark(frame,t,center,radius,*,reprojection=4):
     a=cv2.cvtColor(frame[140:902,260:1770],cv2.COLOR_BGR2GRAY)
     sift=cv2.SIFT_create(nfeatures=1300,contrastThreshold=.03)
     left,d1=sift.detectAndCompute(t,None)
@@ -57,11 +61,11 @@ def stair_anchor(frame):
     if len(unique)<20:return False
     src=np.float32([left[q.queryIdx].pt for q in unique.values()])
     dst=np.float32([right[q.trainIdx].pt for q in unique.values()])
-    mat,ok=cv2.estimateAffinePartial2D(src,dst,ransacReprojThreshold=4)
+    mat,ok=cv2.estimateAffinePartial2D(src,dst,ransacReprojThreshold=reprojection)
     if mat is None or ok.sum()<max(18,len(src)*.4) or not np.isfinite(mat).all():return False
     area=cv2.contourArea(cv2.convexHull(src[ok.ravel().astype(bool)]))
     return bool(area>18000 and .73<mat[0,0]<1.3 and abs(mat[0,1])<.145
-                and math.dist(mat@[465,210,1],[858,350])<360)
+                and math.dist(mat@[465,210,1],center)<radius)
 
 
 def meters(a,zoom):

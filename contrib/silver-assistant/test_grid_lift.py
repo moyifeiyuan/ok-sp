@@ -47,6 +47,15 @@ class LiftTests(MapCase):
         self.a[520:543,604:628]=t
         self.assertIsNone(gl.lift_key(self.a,t))
 
+    def test_half_pixel_key_and_mixed_duplicates(self):
+        t=np.random.default_rng(2).integers(0,256,(23,24,3),dtype=np.uint8)
+        phase=gl.cv2.warpAffine(t,np.float32([[1,0,.5],[0,1,.5]]),(24,23),
+                                flags=gl.cv2.INTER_CUBIC,borderMode=gl.cv2.BORDER_REPLICATE)
+        self.a[470:493,604:628]=phase
+        self.assertEqual(gl.lift_key(self.a,t),(616,481))
+        self.a[520:543,604:628]=t
+        self.assertIsNone(gl.lift_key(self.a,t))
+
     def test_landing_requires_stable_exit(self):
         with patch.object(gl,'exploring',return_value=True),patch.object(gl.ch,'words',return_value=[
                 Word('离开突发事件区域',959,912,.87)]) as notice:
