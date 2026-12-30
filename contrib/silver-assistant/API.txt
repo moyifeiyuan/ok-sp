@@ -1,4 +1,4 @@
-白银之城 2.10.0   /   本机接口
+白银之城 2.10.1   /   本机接口
 
 本程序提供 Python、命令行和本机 HTTP 三种调用方式。它沿用了本机 MAA 的添加任务、启动、查询和停止流程。任务类型、参数和结果为本项目专用，不能直接加载 MaaCore.dll 或导入方舟关卡。
 参考 https://docs.maa.plus/zh-cn/protocol/
@@ -188,3 +188,10 @@ Safe 会在启动前检查锁箱待核验记录。存在未决操作时，预览
 PowerShell 后台调查  .\SilverAPI.exe run WallClue --params '{"id":"SP2471","commit":true}' --control
 WallClue 的 goal_met 仅表示读数与回到箱前均已核实。wall.clue 记录数字、位置、识别框、分数及帧间隔，wall.arrival 记录距离和提示。solved、interacted 均为 false。只有 Safe 的独立奖励核验可以确认解锁到账。
 Locate 的 fix.nearby 包含 color、reach、angle。颜色为 red、gold、plain 或 unknown，距离为 far、near、beside 或 null，缺方向时 angle 为 null。ChestProof 在能关联原任务裁图时增加 oksp.shown_frames、matching_frames、conflict。前两者是可读帧数和各固定名称与原读数相符的帧数，不改变开箱记录。
+
+2.10.1  可选本机 PP-OCRv6 物品栏复核
+
+本机已导入且校验通过时，OK-SP 的物品栏复核可使用 PP-OCRv6 small。它只参与普通箱和锁箱右侧奖励栏的复核。寻路、墙面线索和第一次奖励读取仍用原有识别。相同画面的两种结果不会重复计票。
+压缩包和公开源码没有附带这组模型。缺少模型、校验失败或 RapidOCR 版本不匹配时使用原内置识别。更新时保留已有的 oksp_models 文件夹。程序不会联网下载或启动第二个客户端。
+只读 ChestProof 的 oksp.backend 可能为 ppocrv6-small、default 或 null。null 表示该次没有调用物品栏 OCR，原任务凭据不匹配时没有 oksp 字段。
+如已有这组本机模型，可以在助手目录执行 .\runtime\python.exe -B oksp_models.py "本机 onnxocr 目录\models\ppocrv6\small"。独立源码使用自己的 Python 环境。仅适配 rapidocr-onnxruntime 1.2.3。只校验并复制指定的两个 ONNX 模型和字典，不加载来源目录下的代码，不覆盖现有文件。

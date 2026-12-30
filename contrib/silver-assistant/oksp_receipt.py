@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 import oksp_chest as reader
+import oksp_models as models
 from vision import ocr_engine
 
 # Long item names scroll. Only compare the short, fixed labels used by toast().
@@ -32,10 +33,14 @@ def padded_mean(engine):
 class LocalOCR:
     def __init__(self):
         self.engine = None
+        self.backend = None
 
     def ocr(self, *, frame, threshold, log, screenshot):
         if self.engine is None:
-            self.engine = ocr_engine()
+            self.engine = models.optional()
+            self.backend = models.V6 if self.engine is not None else models.DEFAULT
+            if self.engine is None:
+                self.engine = ocr_engine()
             self.padded = padded_mean(self.engine)
         scale = 1.5
         img = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
@@ -92,4 +97,4 @@ def cross_check(frames, rows, cancel=None):
             if primary.get(key) == value:
                 verified[key] = verified.get(key, 0)+1
     conflict |= any(len(values) > 1 for values in observed.values())
-    return dict(shown_frames=shown, matching_frames=verified, conflict=conflict)
+    return dict(backend=task.backend, shown_frames=shown, matching_frames=verified, conflict=conflict)

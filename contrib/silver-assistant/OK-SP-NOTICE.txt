@@ -14,3 +14,5 @@ https://github.com/Xicheng-Z/ok-sp/blob/cda46dab4684b1ed76aced0537131b29ae9ae44b
 oksp_receipt.py 和 oksp_signals.py 是本地适配代码。相关 Python 源码随个人版提供。
 独立分支及修改源代码见 https://github.com/moyifeiyuan/ok-sp/tree/standalone/silver-assistant-2.8/contrib/silver-assistant
 第三方素材、游戏资源和依赖仍适用各自的授权。未从 OK-SP 携带游戏画面、个人存档、模型权重或模板。
+
+2.10.1 可在个人电脑上复用已在本地安装的 onnxocr-ppocrv6 的 PP-OCRv6 small 检测和识别权重及字典。模型和字典均不随包分发，权利归相应权利人所有。

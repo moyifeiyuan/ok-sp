@@ -3,6 +3,10 @@ import unittest
 import threading
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+from pathlib import Path
+import hashlib
+import oksp_models as models
 
 import cv2
 import numpy as np
@@ -81,7 +85,7 @@ class Receipt(unittest.TestCase):
                 self.text_score = text_score
                 return [(box, '盎司x5', self.confidence)], None
         engine = Engine()
-        with patch('oksp_receipt.ocr_engine', return_value=engine):
+        with patch('oksp_receipt.ocr_engine', return_value=engine), patch('oksp_models.optional', return_value=None):
             task = receipt.LocalOCR()
             self.assertEqual(oksp_chest.read_items(a, task).rows, (('盎司', 5),))
             self.assertEqual(engine.text_score, .5)
@@ -119,3 +123,54 @@ class Receipt(unittest.TestCase):
             cancel.set()
             with self.assertRaises(Stop):
                 receipt.cross_check([None],[{}],cancel)
+
+
+class ModelSelection(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.source = root/'local'
+        self.source.mkdir()
+        self.target = root/'models'
+        self.enterContext(patch.object(models,'DIRECTORY',self.target))
+        self.enterContext(patch.object(models,'version',return_value='1.2.3'))
+        data = b'data'
+        self.enterContext(patch.object(models,'FILES',{'nested/one': (4,hashlib.sha256(data).hexdigest())}))
+        (self.source/'nested').mkdir()
+        (self.source/'nested/one').write_bytes(data)
+        (self.source/'other.py').write_bytes(b'not imported')
+        models.optional.cache_clear()
+        self.addCleanup(models.optional.cache_clear)
+
+    def test_selects_data_only_never_overwrites(self):
+        self.assertIsNone(models.optional())
+        models.install(self.source)
+        self.assertEqual((self.target/'nested/one').read_bytes(),b'data')
+        self.assertFalse((self.target/'other.py').exists())
+        with self.assertRaises(FileExistsError):
+            models.install(self.source)
+        with patch.object(models,'version',return_value='unknown'):
+            self.assertIsNone(models.optional())
+        models.optional.cache_clear()
+        (self.target/'nested/one').write_bytes(b'fake')
+        self.assertIsNone(models.optional())
+
+    def test_invalid_or_missing_files_do_not_install(self):
+        for bad in (b'fake', b'x'):
+            (self.source/'nested/one').write_bytes(bad)
+            with self.assertRaises(ValueError):
+                models.install(self.source)
+            self.assertFalse(self.target.exists())
+        (self.source/'nested/one').unlink()
+        with self.assertRaises(ValueError):
+            models.install(self.source)
+        self.assertFalse(self.target.exists())
+
+    def test_secondary_engine_only(self):
+        engine = Mock(return_value=(None, None))
+        engine.text_recognizer = None
+        with patch('oksp_models.optional', return_value=engine), patch('oksp_receipt.ocr_engine') as original:
+            adapter = receipt.LocalOCR()
+            adapter.ocr(frame=np.zeros((100,200,3),np.uint8), threshold=.3, log=False, screenshot=False)
+            original.assert_not_called()
+            self.assertEqual(adapter.backend, models.V6)
+            engine.assert_called_once()
