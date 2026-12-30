@@ -1045,7 +1045,9 @@ def grid_distance(page,*,minimum=.61):
     # A tracked marker can overlay the right edge of this exact title.
     if not page.find('关闭故障电网','关闭故障电网<',region=(112,390,221,448),minimum=.7):return None
     if not page.find('按下重置',region=(116,541,221,569),minimum=.60):return None
-    desc=[w for w in page.items if 165<=w.x<=395 and 451<=w.y<=477 and w.score>=.70]
+    # With the comma cropped out, the first complete phrase centres at 163.
+    desc=[w for w in page.items if 451<=w.y<=477 and w.score>=.70
+          and (165<=w.x<=395 or (158<=w.x<165 and w.s=='使用液银操控'))]
     if len(desc)==2:
         desc.sort(key=lambda w:w.x)
         if not (desc[0].x<=205 and desc[1].x>=320 and abs(desc[0].y-desc[1].y)<=4):return None

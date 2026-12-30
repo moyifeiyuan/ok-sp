@@ -22,6 +22,8 @@ class KeyReleaseTests(TestCase):
         c.frames=Mock()
         self.enterContext(patch('today_run.exploring',return_value=True))
         self.enterContext(patch('today_run.monotonic',lambda:self.now))
+        self.enterContext(patch('background.monotonic',lambda:self.now))
+        self.enterContext(patch('background.sleep',self.advance))
         self.enterContext(patch('bg_probe.monotonic',lambda:self.now))
         self.enterContext(patch.object(gui,'IsWindow',return_value=True))
         self.enterContext(patch.object(win32process,'GetWindowThreadProcessId',return_value=(1,c.pid)))
@@ -138,7 +140,40 @@ class KeyReleaseTests(TestCase):
         self.timeout(always=True)
         with self.assertRaisesRegex(Stop,'补发松键未确认'):
             self.c.walk('D',.12)
+        self.assertEqual(self.keys(),['+D']+['-D']*6)
+        self.assertLessEqual(self.now,.12+1.55)
+
+    def test_second_timeout_still_releases_without_resuming(self):
+        self.timeout(always=True)
+        fail=gui.SendMessageTimeout.side_effect
+        def stall(*args):
+            if self.keys().count('-D')>=2:return self.send(*args)
+            return fail(*args)
+        gui.SendMessageTimeout.side_effect=stall
+        with self.assertRaisesRegex(Stop,'窗口有响应') as err:self.c.walk('D',.12)
+        self.assertFalse(recoverable(err.exception))
+        self.assertEqual(self.keys(),['+D','-D','-D','-D'])
+        self.assertGreater(self.now,.12)
+
+    def test_late_takeover_cancels_further_cleanup(self):
+        self.timeout(always=True)
+        gui.GetForegroundWindow.side_effect=[91,15]
+        with self.assertRaisesRegex(Stop,'现场变化'):self.c.walk('D',.12)
         self.assertEqual(self.keys(),['+D','-D','-D'])
+
+    def test_chord_budget_shared_after_all_first_releases(self):
+        self.timeout()
+        def stall(*args):
+            self.send(*args)
+            if args[1]==con.WM_KEYUP:
+                self.advance(.1)
+                raise gui.error(1460,'SendMessageTimeout','timeout')
+            return 1,0
+        gui.SendMessageTimeout.side_effect=stall
+        with self.assertRaisesRegex(Stop,'VK 68.*VK 87'):self.c.walk('WD',.12)
+        self.assertEqual(self.keys()[:6],['+W','+D','-D','-W','-D','-W'])
+        self.assertLessEqual(self.now,.12+.2+1.55)
+        self.assertTrue(all(k.startswith('-') for k in self.keys()[2:]))
 
     def test_never_repeat_action_release_or_denial(self):
         self.timeout(key='F')

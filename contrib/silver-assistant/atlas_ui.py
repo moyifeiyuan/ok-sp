@@ -150,6 +150,9 @@ class App:
         button(self.gatherbar,'同类巡采 3 处',lambda:self.run('gatherroute'))
         self.gather_defend=tk.BooleanVar(value=False)
         ttk.Checkbutton(self.gatherbar,text='巡采时防卫一次（限街道三敌）',variable=self.gather_defend).pack(side='left',padx=5)
+        self.corebar=ttk.Frame(page)
+        label(self.corebar,'SP2283   ·   从北梯或内院观察金色方块，只校正水平方向。',foreground=TEAL)
+        button(self.corebar,'定位脚手架方块',lambda:self.run('gridcore'))
         self.wallbar=ttk.Frame(page)
         label(self.wallbar,'SP2471   ·   寻路并核对粉笔数字，回到箱前停下。',foreground=TEAL)
         button(self.wallbar,'核实墙面线索',lambda:self.run('wall'))
@@ -262,6 +265,9 @@ class App:
         if m and m.id=='SP3555' and m.photo:
             self.gatebar.pack(side='bottom',fill='x',before=self.detailbar)
         else:self.gatebar.pack_forget()
+        if m and m.id=='SP2283' and m.item=='explore_grid' and m.walkable:
+            self.corebar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.corebar.pack_forget()
         if m and m.id=='SP2471' and m.item=='chest_safe':
             self.wallbar.pack(side='bottom',fill='x',before=self.detailbar)
         else:self.wallbar.pack_forget()
@@ -637,11 +643,14 @@ class App:
             local_image()
             if op=='gateaim' and progress().get(self.selected.id) in ('操作待定','待核验','已确认'):
                 raise Stop('已处理或需要核验')
-        if op in ('wall','safe','puzzle'):
+        if op in ('gridcore','wall','safe','puzzle'):
             from atlas_guide import is_puzzle
             m=self.selected
             if not m or not is_puzzle(m) or not m.walkable:raise Stop('请选择已核实的地面机关或游戏锁箱')
             if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('已处理或需要核实')
+            if op=='gridcore':
+                from grid_lift import permitted
+                permitted(m)
             if op=='wall':
                 from wall_clue import validate as validate_wall
                 validate_wall(m)
@@ -670,7 +679,7 @@ class App:
                 if not info['can_start']:raise Stop(info['blocked_reason'])
                 self.job=launch(op,'',[int(n),self.safes.get()])
             else:self.job=launch(op,'',[int(n),[],self.safes.get()])
-        elif op in ('wall','puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
+        elif op in ('gridcore','wall','puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
         elif op=='train':
             if not self.goal.get().isdigit() or not 1<=int(self.goal.get())<=99 or self.who.get() not in self.levels:
                 raise Stop('请指定已拥有角色及目标等级')

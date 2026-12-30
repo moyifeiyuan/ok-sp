@@ -274,6 +274,14 @@ class GridArrivalTests(MapCase):
         self.assertIsNone(read(self.lines()+[Word('1m',117,515)]))
         with self.assertRaises(Stop):read(self.lines()+[Word('支付',175,554)])
 
+    def test_scaffold_masks_the_comma_but_not_the_verb(self):
+        row=self.lines('5m')
+        row[1:2]=[Word('使用液银操控',163,464,.85),Word('将电激核心搬运到指',348,463,.88)]
+        self.assertEqual(cr.grid_distance(cr.Page(row)),5)
+        for s,x in [('使用液银操控',135),('使用液银操控别处',163),('使用其他操控',163)]:
+            row[1]=Word(s,x,464,.9)
+            self.assertIsNone(cr.grid_distance(cr.Page(row)))
+
     def test_church_gate_enters_from_south_and_keeps_custom_route(self):
         from dataclasses import replace
         grid=replace(self.m,id='SP2283',x=4968,y=612.8)
