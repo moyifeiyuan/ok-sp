@@ -8,12 +8,12 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.9.1'
-TASKS={'RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+VERSION='2.10.0'
+TASKS={'WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'ChestProof','HuntProof','GateView','Status','Map','Team','Locate'}
-KEYS={'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+KEYS={'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
       'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
@@ -25,6 +25,13 @@ def prepare(at,name,p):
     check(all(k in allowed for k in p),'不支持的参数')
     for k in ('commit','hide_done','route','defend'):
         if k in p:check(type(p[k]) is bool,k+' 必须为布尔值')
+    if name=='WallClue':
+        from wall_clue import validate as validate_wall
+        ident=p.get('id')
+        check(type(ident)==str and ident in at.db,'请选择临河区 SP2471')
+        validate_wall(at.db[ident])
+        if p.get('commit'):
+            check(progress().get(ident) not in ('已确认','操作待定','待核验'),'已处理或需要核验')
     if name=='ChestProof':
         from chest_run import eligible
         ident=p.get('id')
@@ -98,11 +105,18 @@ def snapshot():
     g=game()
     return dict(version=VERSION,game=g.state,last_fix=get_json(WORLD/'上次定位.json'),last_task=get_json(STATE),
                 prism=get_json(WORLD/'光釜进度.json'),hunt=get_json(WORLD/'寻怪材料.json'),training=get_json(DATA/'厄什栗断点.json'),chests=get_json(WORLD/'宝箱巡查.json'),
-                river=get_json(WORLD/'河岸巡猎.json'),puzzle=get_json(WORLD/'机关寻路.json'),safe=get_json(WORLD/'锁箱任务.json'),
+                wall=get_json(WORLD/'锁箱线索.json'),river=get_json(WORLD/'河岸巡猎.json'),puzzle=get_json(WORLD/'机关寻路.json'),safe=get_json(WORLD/'锁箱任务.json'),
                 completed=sum(s=='已确认' for s in progress().values()),tasks=list(TASKS))
 def process(at,name,p,cancel,control,notify):
     prepare(at,name,p)
     if name=='Status':return snapshot()
+    if name=='WallClue' and not p.get('commit'):
+        import wall_clue
+        status=wall_clue.saved()
+        return dict(preview=True,task=name,target=p['id'],action='未发送输入',solved=False,
+                    can_start=progress().get(p['id']) not in ('已确认','操作待定','待核验'),
+                    steps=['寻路到巷道','两帧核对墙面数字','回到箱前复核距离与提示'],
+                    last_phase=status.get('phase'),scope='仅核实线索与箱前位置，不按 F')
     if name in ('Recover','RiverHunt'):
         import recover_pin as rp
         import field_runner
@@ -167,6 +181,8 @@ def process(at,name,p,cancel,control,notify):
             if name=='Safe':
                 guide.update(auto_solve=guide['can_walk'],action='实验性锁箱任务，缺少提示、转盘或奖励证据时停止' if guide['can_walk'] else '仅查图')
                 data.update(experimental=True,steps=['后台寻路','核实唯一保险箱提示','逐位识别转盘','核对奖励'],can_start=guide['can_walk'])
+            if name=='Safe' and p['id']=='SP2471':
+                data['steps'][1:1]=['现场双帧核对墙面数字','返回箱前核实距离']
             upper=name=='Safe' and p['id']=='SP3259'
             if upper:
                 import felix_route as fr
@@ -250,6 +266,13 @@ def process(at,name,p,cancel,control,notify):
     if data.get('stage') not in UNFINISHED and data.get('stage')!='结束':
         raise Stop(data.get('result','任务停止'))
     if data['stage'] in UNFINISHED:data['goal_met']=False
+    if name=='WallClue':
+        import wall_clue
+        latest=wall_clue.saved()
+        if latest.get('ticket')==ticket:data['wall']=latest
+        data.update(solved=False,interacted=False,
+                    goal_met=data['stage']=='结束' and wall_clue.complete(latest,ticket))
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='Prism':
         obj=get_json(WORLD/'光釜进度.json') or {}
         reached=(data['stage']=='结束' and obj.get('stage')=='到达阳台' and obj.get('ticket')==ticket)

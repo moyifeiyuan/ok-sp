@@ -1,0 +1,16 @@
+本地视觉组件来源与许可证
+
+本版使用 OK-SP 项目贡献者发布的两处代码，遵循 GNU Affero General Public License v3.0。
+许可证全文随附于 OK-SP-LICENSE.txt。保留原作者及贡献者权利，无担保。
+原版与贡献记录见 https://github.com/Xicheng-Z/ok-sp/tree/cda46dab4684b1ed76aced0537131b29ae9ae44b
+贡献者见 https://github.com/Xicheng-Z/ok-sp/graphs/contributors
+
+oksp_chest.py 保留原始代码，仅重命名，用于核对右侧物品栏。
+https://github.com/Xicheng-Z/ok-sp/blob/cda46dab4684b1ed76aced0537131b29ae9ae44b/src/daily_flow/modules/exploration/chest_read.py
+
+oksp_ring.py 提取小地图外圈的 Ring、read_ring 和所需函数，移除其余模板、读取器与依赖。修改日期为 2026-12-30。
+https://github.com/Xicheng-Z/ok-sp/blob/cda46dab4684b1ed76aced0537131b29ae9ae44b/src/daily_flow/modules/street_vision.py
+
+oksp_receipt.py 和 oksp_signals.py 是本地适配代码。相关 Python 源码随个人版提供。
+独立分支及修改源代码见 https://github.com/moyifeiyuan/ok-sp/tree/standalone/silver-assistant-2.8/contrib/silver-assistant
+第三方素材、游戏资源和依赖仍适用各自的授权。未从 OK-SP 携带游戏画面、个人存档、模型权重或模板。

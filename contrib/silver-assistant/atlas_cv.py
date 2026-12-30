@@ -69,8 +69,9 @@ class Locator:
     def fix(self,a):
         if not exploring(a):raise Stop('请保持游戏处于地面探索页')
         return self.solve(a[50:235,98:283])
-    def stable(self,c):
+    def stable(self,c,*,with_cue=False):
         prior=None
+        last_frame=None
         for _ in range(6):
             a=c.grab()
             try:current=self.fix(a)
@@ -79,6 +80,10 @@ class Locator:
                 prior=None
                 continue
             if prior and current.distance(prior)<3 and abs((current.angle-prior.angle+180)%360-180)<3.2:
+                if with_cue:
+                    from oksp_signals import nearby
+                    return current,nearby(last_frame,a)
                 return current
+            if with_cue:last_frame=a
             prior=current
         raise Stop('没有获得连续稳定的地面定位，未继续')

@@ -7,7 +7,7 @@ from client import ct,api,con,gui,Stop,down
 
 STATE=DATA/'任务摘要.json'
 CANCEL=DATA/'停止请求.json'
-OPS={'river','recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
+OPS={'wall','river','recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
 
 def launch(op,ident,points):
     if op not in OPS:raise Stop('不支持的操作')
@@ -26,6 +26,9 @@ def launch(op,ident,points):
 
 def outcome(op,ident,ticket,exc=None):
     # Check durable state even on exceptions between input and receipt.
+    if op=='wall' and exc is None:
+        from wall_clue import saved,complete
+        if not complete(saved(),ticket):return '目标未达'
     if op=='puzzle' and exc is None:
         path=WORLD/'机关寻路.json'
         status=json.loads(path.read_text('utf8')) if path.is_file() else {}
@@ -102,6 +105,10 @@ def worker(op,ident,encoded,ticket,pid):
             from prism_task import validate as validate_prism,run as go_prism
             if points!=[] or ident!='SP2998':raise Stop('无效的光釜参数')
             validate_prism(at.db.get(ident))
+        elif op=='wall':
+            from wall_clue import validate as validate_wall,run as run_wall
+            if points!=[] or ident not in at.db:raise Stop('无效的墙面线索参数')
+            validate_wall(at.db[ident])
         elif op=='safe':
             from safe_task import validate as validate_safe,run as run_safe
             if points!=[] or ident not in at.db:raise Stop('无效的锁箱参数')
@@ -142,6 +149,7 @@ def worker(op,ident,encoded,ticket,pid):
             if op=='hunt':
                 from wolf_hunt import run as hunt
                 return hunt(c,ticket)
+            if op=='wall':return run_wall(c,at,at.db[ident],ticket)
             if op=='safe':return run_safe(c,at,at.db[ident],ticket)
             if op=='puzzle':return approach_puzzle(c,at,at.db[ident],ticket,defend=bool(points))
             if op=='chests':return collect(c,at,*points[:2],ticket=ticket,safes=points[2] if len(points)>2 else False)
@@ -167,9 +175,9 @@ def worker(op,ident,encoded,ticket,pid):
                 return fight(c) if op=='fight' else daily(c,op=='claim')
             if op!='locate':c.begin()
             return operate(c,op,at,ident,points)
-        if op in ('river','recover','train','wolves','hunt','chests','puzzle','safe','prism'):
+        if op in ('wall','river','recover','train','wolves','hunt','chests','puzzle','safe','prism'):
             from resumable import run_resumable,TaskReader
-            result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op=='chests' else 480 if op in ('puzzle','safe','prism') else 960 if op in ('train','hunt','river') else 160)
+            result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op=='chests' else 480 if op in ('wall','puzzle','safe','prism') else 960 if op in ('train','hunt','river') else 160)
         else:
             if cancelled():raise Stop('任务已取消')
             if stop.observe(down(con.VK_F9),gui.GetForegroundWindow(),g.hwnd):raise Stop(stop.reason)

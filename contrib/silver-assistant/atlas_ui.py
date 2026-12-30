@@ -143,6 +143,9 @@ class App:
         button(bottom,'清除此标记',lambda:self.setmark(''))
         button(bottom,'导出',lambda:self.transfer(False),side='right')
         button(bottom,'导入',lambda:self.transfer(True),side='right')
+        self.wallbar=ttk.Frame(page)
+        label(self.wallbar,'SP2471   ·   寻路并核对粉笔数字，回到箱前停下。',foreground=TEAL)
+        button(self.wallbar,'核实墙面线索',lambda:self.run('wall'))
         self.gatebar=ttk.Frame(page)
         label(self.gatebar,'SP3555   ·   新底图尚缺现场标定，仅支持走近。',foreground=TEAL)
         button(self.gatebar,'核对电门视角',lambda:self.run('gateview'))
@@ -246,6 +249,9 @@ class App:
         if m and m.id=='SP3555' and m.photo:
             self.gatebar.pack(side='bottom',fill='x',before=self.detailbar)
         else:self.gatebar.pack_forget()
+        if m and m.id=='SP2471' and m.item=='chest_safe':
+            self.wallbar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.wallbar.pack_forget()
         if not m:
             self.detail.set('没有符合条件的点位，试试重置筛选或更换楼层。')
             return
@@ -598,14 +604,19 @@ class App:
             local_image()
             if op=='gateaim' and progress().get(self.selected.id) in ('操作待定','待核验','已确认'):
                 raise Stop('已处理或需要核验')
-        if op in ('safe','puzzle'):
+        if op in ('wall','safe','puzzle'):
             from atlas_guide import is_puzzle
             m=self.selected
             if not m or not is_puzzle(m) or not m.walkable:raise Stop('请选择已核实的地面机关或游戏锁箱')
             if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('已处理或需要核实')
+            if op=='wall':
+                from wall_clue import validate as validate_wall
+                validate_wall(m)
             if op=='safe':
-                from safe_task import validate as validate_safe
+                from safe_task import validate as validate_safe,pending_reason
                 validate_safe(m)
+                reason=pending_reason()
+                if reason:raise Stop(reason)
             if self.path:raise Stop('机关寻路自动选择路径。自定义途经点请用「走到附近」')
         if op=='book' and not (ROOT/'ordinary.npz').is_file():raise Stop('请先标定普通经验材料')
         self.status.set('准备后台任务…  请保持鼠标不动')
@@ -615,7 +626,7 @@ class App:
             n=self.chestcount.get()
             if not n.isdigit() or not 1<=int(n)<=293:raise Stop('开箱数量上限为 1 到 293')
             self.job=launch(op,'',[int(n),[],self.safes.get()])
-        elif op in ('puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
+        elif op in ('wall','puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
         elif op=='train':
             if not self.goal.get().isdigit() or not 1<=int(self.goal.get())<=99 or self.who.get() not in self.levels:
                 raise Stop('请指定已拥有角色及目标等级')

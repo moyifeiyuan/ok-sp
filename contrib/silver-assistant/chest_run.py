@@ -511,6 +511,10 @@ def audit(m,cancel):
         if cancel.is_set():raise Stop('任务已取消')
         rows.append(toast(a))
     data['quantity_frames']=sum(any(k in row for k in ('晶体','盎司','声望')) for row in rows)
+    from oksp_receipt import cross_check
+    data['oksp']=cross_check(frames,rows,cancel)
+    if data['oksp']['conflict']:
+        return dict(data,result='奖励数量有冲突，保留待核验')
     evidence=consistent(rows)
     if not evidence:
         why='没有读到奖励数量' if not data['quantity_frames'] else '缺少同批次两帧一致的奖励数量，或存在矛盾'
@@ -871,7 +875,12 @@ def toast(a):
     elif icons and not result:result['图标仍在']=1
     return result
 def proof(frames):
-    return consistent(toast(a) for a in frames)
+    from oksp_receipt import cross_check
+    frames=list(frames)
+    rows=[toast(a) for a in frames]
+    evidence=consistent(rows)
+    if evidence and not cross_check(frames,rows)['conflict']:
+        return evidence
 
 def consistent(rows):
     # A matching layout identifies the page, never a second quantity.

@@ -98,9 +98,10 @@ def operate(c,op,at,ident,points):
     if op not in ('walk','locate','liquid','chest'):raise Stop('不支持的任务')
     loc=Locator()
     if op=='locate':
-        f=loc.stable(c)
-        remember(f)
-        return f'地面 {f.x:.0f}, {f.y:.0f}   匹配点 {f.count}   误差 {f.error:.2f} px'
+        from oksp_signals import describe
+        f,cue=loc.stable(c,with_cue=True)
+        remember(f,nearby=cue)
+        return f'地面 {f.x:.0f}, {f.y:.0f}   匹配点 {f.count}   误差 {f.error:.2f} px   '+describe(cue)
     m=at.db[ident]
     if op=='liquid' and not can_hold(m):raise Stop('该点不支持液银试抓')
     if op=='chest' and m.item not in SIMPLE:raise Stop('选中的点不支持自动开箱')

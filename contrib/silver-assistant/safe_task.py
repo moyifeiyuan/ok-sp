@@ -123,12 +123,19 @@ def verify(c,*,archive=None):
     return sidebar(frames)
 
 def sidebar(frames):
+    from oksp_receipt import cross_check
+    checked=[]
+    rows=[]
     seen={}
     previous=None
     found=None
     ended=False
     for a in frames:
-        values=ch.toast(a) if exploring(a) else {}
+        if exploring(a):
+            values=ch.toast(a)
+            checked.append(a)
+            rows.append(values)
+        else:values={}
         row={k:values[k] for k in ('晶体','盎司','声望') if k in values}
         if not row:
             if previous:ended=True
@@ -139,7 +146,8 @@ def sidebar(frames):
         if previous==row and '晶体' in row and '盎司' in row:
             found=row
         previous=row
-    return found
+    if found and not cross_check(checked,rows)['conflict']:
+        return found
 
 def receipt(m,ticket,proof,*,source='多帧锁箱奖励回执'):
     log=store.WORLD/'开箱记录.json'
@@ -297,7 +305,7 @@ def refine(c,m,f):
         previous=d
     return f
 
-def survey_arrival(c,m,f):
+def survey_arrival(c,m,f,*,allow_move=True):
     """Read-only lock check after navigation. Never start a dial or press F."""
     import indoor_lock
     def distance():
@@ -307,12 +315,14 @@ def survey_arrival(c,m,f):
             ensure(exploring(a),'锁箱复核时已离开探索')
             d=indoor_lock.range_of(a,zoom)
             if d is not None:readings.append(d)
-            if len(readings)>1 and len(set(readings))>1:return None
+            if len(set(readings))>1:
+                ensure(allow_move,'原地复核时距离读数冲突')
+                return None
             c.hold(.12)
         return readings[0] if len(readings)>=2 else None
 
     meters=distance()
-    if meters is not None and 1<=meters<=5 and not prompt(c.grab(),m):
+    if allow_move and meters is not None and 1<=meters<=5 and not prompt(c.grab(),m):
         f=refine(c,m,f)
         ensure(f.distance(m)<=7,'微调后偏离目标，未记录抵达')
         meters=distance()
@@ -352,18 +362,28 @@ def run(c,at,m,ticket,*,before=None):
         store.write_json(store.WORLD/'锁箱任务.json',report)
     save('寻路')
     try:
-        c.begin()
         from client import Stop
         import indoor_lock
         room=False
-        try:
-            f=approach(c,at,m,ticket)
-        except Stop as exc:
-            if str(exc)!=indoor_lock.NO_FIX or not indoor_lock.entry(m):raise
-            indoor_lock.approach(c,m,save)
-            room=True
-            f=None
-        if not room:f=refine(c,m,f)
+        wall=None
+        digits=m.code
+        if m.id=='SP2471':
+            import wall_clue
+            f,wall=wall_clue.survey(c,at,m,ticket,for_unlock=True)
+            ensure(wall_clue.complete(wall,ticket),'墙面或返回位置未核实，未交互')
+            digits=wall['clue']['digits']
+            ensure(digits==m.code and 'resumed_from' not in wall,'本轮没有独立核实线索')
+            save('已核实墙面',clue=wall['clue'])
+        else:
+            c.begin()
+            try:
+                f=approach(c,at,m,ticket)
+            except Stop as exc:
+                if str(exc)!=indoor_lock.NO_FIX or not indoor_lock.entry(m):raise
+                indoor_lock.approach(c,m,save)
+                room=True
+                f=None
+            if not room:f=refine(c,m,f)
     except Exception as exc:
         save('寻路中断',reason=str(exc))
         raise
@@ -373,13 +393,19 @@ def run(c,at,m,ticket,*,before=None):
         return m.id+' 平面附近没有核实到唯一的 F 保险箱提示，未交互'
     validate(m)
     ensure(store.progress().get(m.id) not in ch.FINAL,'锁箱进度已改变')
+    if wall is not None:
+        ensure(0<=time.time()-wall['clue']['observed_at']<=120,'墙面线索已过期，未开箱')
+        now=ch.position(c,f,walk_only=True)
+        live=c.grab()
+        ensure(now.distance(f)<1.7 and now.distance(m)<7 and wall_clue._angle(now.angle,f.angle)<3
+               and exploring(live) and tracked(live) and prompt(live,m),'箱前位置或交互已变化')
     save('准备交互')
     if before is not None:before()
     store.mark(m.id,'操作待定')
     try:
         c.tap('F')
         c.hold(1.65)
-        proof=turn(c,m.code,save,settle=True,archive=lambda frames:preserve(frames,m.id,ticket))
+        proof=turn(c,digits,save,settle=True,archive=lambda frames:preserve(frames,m.id,ticket))
         ensure(proof,'未核实开锁后的奖励，暂停以免重复操作')
         receipt(m,ticket,proof)
         save('奖励已核验',receipt=proof,at=int(time.time()))
