@@ -9,6 +9,7 @@ from tab_check import (TabCheck,checked,labels,capture_state,_thread_state,ident
 from background import packed
 from bg_pointer import same_game,unchanged,stable,menu,is_gift
 from menu_shield import align
+from bg_probe import PressUnconfirmed
 
 def foreground_state():
     current=gui.GetForegroundWindow()
@@ -133,13 +134,22 @@ class CompatCheck(TabCheck):
                 raise Stop('目标未被遮挡，未点击')
             self.log(f'目标已遮挡并对齐，向后台游戏发送一次左键「{name}」')
             self.guard_pointer()
-            self.post(con.WM_LBUTTONDOWN,con.MK_LBUTTON,lp)
+            release=False
             try:
+                try:
+                    self.post(con.WM_LBUTTONDOWN,con.MK_LBUTTON,lp)
+                except PressUnconfirmed:
+                    # A timeout can happen after the game handled the press.
+                    release=True
+                    raise
+                release=True
                 self.hold(.095)
                 held=self.frames.next(self.check,.5)
                 captured,_=capture_state(self)
             finally:
-                self.post(con.WM_LBUTTONUP,0,lp,True)
+                if release:
+                    try:self.post(con.WM_LBUTTONUP,0,lp,True)
+                    except Stop as exc:raise Stop('左键复位失败，停止任务') from exc
             self.hold(.28)
             pressed=press_evidence(b,held,name) if name in TARGET else False
             if capture_state(self)[0]:raise Stop('捕获未解除，停止测试')

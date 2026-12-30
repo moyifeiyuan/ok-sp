@@ -102,8 +102,52 @@ def east_street(at,f,m):
     return line
 
 
-def approach(at,f,m):
-    return passage(at,f,m) or garden(at,f,m) or east_street(at,f,m)
+STAIRS=((4569,512),(4576,519),(4581,527),(4583,539),(4586,549))
+GARDEN_IDS=('MT1103010','MT1103011')
+
+
+def courtyard_stairs(at,f,m):
+    # The garden has a west alley, a lower planter and a curved stair.
+    # A collision projected from below the railing can overlap the stairs
+    # on the map. Only probe this different approach from the street side.
+    ref=at.db.get('SP2439')
+    if (m.id not in GARDEN_IDS or not ref or ref.dist(4560,559)>4 or m.dist(4584,579)>15
+            or not (4494<=f.x<=4551 and 493<=f.y<=587)):return []
+    if f.x>4510 and f.y>531:return []
+    prefix=[]
+    if f.x<4512:
+        if f.y>554:prefix.append((4504,549))
+        if f.y>526:prefix.append((4506,522))
+    elif f.y>524:prefix.append((4543,505))
+    line=prefix+[(x,y) for x,y in [(4528,516),(4548,514)] if x>f.x+4]
+    via=[ch.point(*p) for p in line]
+    if via and ch.paths.obstructed(f,via,ch.paths.failed()):return []
+    stairs=[ch.point(*p) for p in STAIRS]
+    blocked=[r for r in ch.paths.failed() if r.get('kind')=='fight' or
+             r.get('id') not in GARDEN_IDS or
+             not (4560<=r['x']<=4590 and 508<=r['y']<=534)]
+    start=via[-1] if via else f
+    if any(a.distance(b)>39 for a,b in zip([f]+via+stairs,via+stairs)):return []
+    if ch.paths.obstructed(start,stairs,blocked):return []
+    return via+stairs
+
+
+def approach(at,f,m,*,allow_stairs=True):
+    import material_path
+    known=passage(at,f,m) or garden(at,f,m) or east_street(at,f,m)
+    if allow_stairs and not known:known=courtyard_stairs(at,f,m)
+    if known:return known
+    if allow_stairs and m.id in GARDEN_IDS and (f.x<4494 or f.y<493):
+        entry=ch.point(4548,514)
+        tail=courtyard_stairs(at,entry,m)
+        if tail:
+            blocks=ch.paths.failed()
+            prefix=material_path.plan(f,entry) or ch.paths.plan(f,entry,blocks)
+            if (prefix and prefix[-1]==entry and not ch.paths.obstructed(f,prefix,blocks)
+                    and ch.paths.length(f,prefix+tail+[m])<=600):
+                return prefix+tail
+    line=material_path.plan(f,m)
+    return line[:-1] if len(line)>1 else []
 
 
 def preview(at, key):
@@ -208,6 +252,30 @@ def complete(d,key,ticket):
                 and d.get('verified') is True and d.get('quantity')==1 and d.get('votes',0)>=2)
 
 
+def receipts():
+    path=store.WORLD/'材料入账.json'
+    if not path.exists():return {}
+    if path.resolve()!=path or path.stat().st_size>512000:raise Stop('材料入账记录异常')
+    data=json.loads(path.read_bytes())
+    if not isinstance(data,dict):raise Stop('材料入账记录格式异常')
+    return data
+
+
+def remember_receipt(d):
+    # Keep only the latest verified visit per marker. Never infer bag
+    # quantities by accumulating repeat runs or by counting OCR frames.
+    key=d.get('target')
+    if (not key or not d.get('ticket') or not complete(d,key,d['ticket'])
+            or d.get('baseline_clear') is not True or d.get('prompt')
+            or type(d.get('at')) not in (int,float) or not math.isfinite(d['at'])):return False
+    rows=receipts()
+    prior=rows.get(key)
+    if prior and prior['at']>=d['at']:return False
+    rows[key]={n:d[n] for n in ('ticket','at','name','votes','quantity')}
+    store.write_json(store.WORLD/'材料入账.json',rows)
+    return True
+
+
 def archive(frames,early,key,ticket):
     # One bounded, local-only set of item-strip crops for diagnosing misses.
     # Do not save game, desktop or chat frames.
@@ -265,18 +333,28 @@ def run(c,at,key,ticket):
     sampler=LastSteps()
     if source is not None:source.subscribe(sampler)
     try:
-        line=approach(at,f,m)
-        if line:
-            c.log('沿本机记录的通路接近街口')
+        while True:
+            line=approach(at,f,m,allow_stairs=not d.get('target_reroutes',0))
+            if not line:break
+            c.log('使用本机通路或连续障碍绕行方案')
             d['exit_points']=len(line)
             try:
-                if len(line)>8:
-                    f=ch.follow(c,m,f,d,line[:-1])
-                    line=line[-1:]
+                stairs=m.id in GARDEN_IDS and tuple((p.x,p.y) for p in line[-len(STAIRS):])==STAIRS
+                precise=len(STAIRS)+1 if stairs else 1
+                if len(line)>(10 if stairs else 8):
+                    f=ch.follow(c,m,f,d,line[:-precise])
+                    line=line[-precise:]
                 f=ch.follow(c,m,f,d,line,precise=True)
             except ch.Collision as exc:
-                raise ch.Blocked('巷道返回受阻') from exc
+                ch.paths.remember_wall(exc.f,exc.goal,key,target=m)
+                if d.get('target_reroutes',0)>=2:raise ch.Blocked('改道两次后通路仍受阻') from exc
+                f=ch.position(c,exc.f,walk_only=True)
+                d.update(last=[f.x,f.y],leg=None,trail=[],reroutes=d['reroutes']+1,
+                         target_reroutes=d.get('target_reroutes',0)+1)
+                ch.checkpoint(d)
+                continue
             if f.distance(line[-1])>4:raise ch.Blocked('未确认街口位置')
+            break
         end=ch.travel(c,m,f,d)
     except ch.Blocked as e:
         d.update(phase='受阻',reason=str(e))
@@ -320,5 +398,7 @@ def run(c,at,key,ticket):
              last=[stable.x,stable.y],distance=round(stable.distance(m),2),sample_count=len(sampler.samples))
     if d['verified']:d['phase']='入账已核实'
     ch.checkpoint(d)
-    if d['verified']:return m.name+' × 1，连续画面核实入账'
+    if d['verified']:
+        remember_receipt(d)
+        return m.name+' × 1，连续画面核实入账'
     return f"{key} 已靠近{m.name}，距离 {d['distance']} 地图像素，未核实拾取。未按 F"

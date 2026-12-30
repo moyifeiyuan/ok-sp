@@ -337,6 +337,8 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
             c.log(f'{m.id} {f.x:.0f},{f.y:.0f} → {goal.x:.0f},{goal.y:.0f}  {desc} {k} 剩 {d:.0f}')
             old=f
             if desc=='短跳' and report.get('jump_unavailable'):desc='绕行'
+            import nav_observe
+            sample=nav_observe.before(c,f,k,sec,desc)
             if desc=='短跳':
                 if near_lip:
                     report['lip_jump']=True
@@ -344,6 +346,7 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
                 step_over(c,k)
             else:c.walk(k,sec)
             f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt','river','material') else position(c,f)
+            nav_observe.finish(sample,f)
             if desc=='短跳' and f.distance(old)<2:
                 info=Page(words(c.grab(),(640,90,1280,223),1.65))
                 if info.any('当前角色无法完成操作'):

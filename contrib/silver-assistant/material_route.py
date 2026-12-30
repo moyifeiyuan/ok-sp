@@ -27,6 +27,9 @@ def cooling(data):
     now=time.time()
     past={key:t for key,t in data.get('visited',{}).items()
           if type(t) in (float,int) and 0<=now-t<6*3600}
+    for key,row in trip.receipts().items():
+        at=row.get('at') if isinstance(row,dict) else None
+        if type(at) in (int,float) and 0<=now-at<6*3600:past[key]=max(past.get(key,0),at)
     last=trip.saved()
     if (last.get('phase') in ('已靠近','入账已核实') and type(last.get('at')) in (float,int)
             and 0<=now-last['at']<6*3600):

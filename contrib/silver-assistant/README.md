@@ -1,4 +1,4 @@
-# 白银之城助手 2.11.0 独立源码
+# 白银之城助手 2.12.0 独立源码
 
 Windows x64，TapTap PC 客户端。此目录是独立实现，入口、依赖和数据均与仓库主程序隔离。请在单独的 Python 环境中试验，避免同时运行两套控制任务。只在符合游戏规则和授权的情况下使用。
 
@@ -131,3 +131,18 @@ python api_cli.py run GatherRoute --params '{"material":"金枝槲寄生","count
 CollectAll 默认只读。count 为单批上限，取 1 至 293，默认 3。safes 默认 false。只有同时给 --control 和 "commit":true 才会执行。pending 列出待核验编号。automatic 仅列部分附近候选，statuses.automatic 为结构上支持的数量，不保证能走到。batch_complete 要求本批凭据齐全。goal_met 只在整张清单都有凭据时成立。未完成整张清单会返回 incomplete 或 pending_review，调用方应检查 batch_complete、remaining 和 blocked_reason，勿循环重发。
 Gather 不传参时列出本机材料目录。传入 Map 返回的 can_gather 为 true 的 id 可预览距离和路线。另给 --control 和 "commit":true 才开始走访。若只走到附近而没有双帧物品凭据，结果为 incomplete。暂停后从实际位置重新定位，材料路线、宝箱巡查和锁箱任务分别保存。
 GatherRoute 接收 material 和可选 count（1 到 6，默认 3），默认仅预览。同一材料及数量可接着走完中断的批次。执行需要 --control 和 "commit":true。返回的 gather_route.reached 记录实到数，verified_count 只计已核实的材料，不能用实到数估计背包数量。
+
+## 2.12.0  后台输入与窄巷绕行
+
+菜单点击等待指针静止，短暂平移被遮挡的游戏窗口，结束后尝试恢复。后台路径不会主动移动或锁住桌面鼠标。模拟按住时游戏可能短暂捕获鼠标。移动、按下实体鼠标键或切换焦点会中断对齐。若按下消息超时，助手只向原游戏窗口尝试松开，不重发按下。未确认松开时停止。游戏不能最小化，按 F9 可请求停止。
+
+材料走访会根据近期多处受阻的位置估计墙面，尝试沿较宽的道路绕行。进入主路的巷口若被粗网格封住，会局部使用 2 像素网格并再次核对每一段。每个目标最多改道两次、最多走 64 步。底图不能确定实际高度，靠近标记不算已入账。各点最近一次核实的入账时间、材料名、数量、票据编号与帧数保存在本机材料入账.json。批次选点也会避开过去 6 小时内单独核实过的点。这是调度冷却时间，不能用来推算刷新或当前库存。
+
+可选本机寻路实验默认关闭。下面的 15 表示接下来 15 分钟，仅在助手实际走位时采样。传 0 提前结束。每版地图最多 2400 份新样本，目录为探索存档下对应地图的“寻路训练/实景”。每份保留游戏中央区域的 128×72 小图、动作方向和前后定位，可能含场景文字。不会上传。停止采样不会删除已有文件。
+
+```powershell
+python -B -X utf8 nav_observe.py 15
+python -B -X utf8 nav_observe.py 0
+```
+
+仅开发者离线实验使用 train_scene.py。请在独立 Python 环境安装 PyTorch、NumPy 和 OpenCV，导入地图并积累样本后运行 python -B -X utf8 train_scene.py --split-x 4000。横坐标分区两侧各留 64 像素间隔。任一区缺少走通或受阻样本时跳过该轮。结果 scene-metrics.json 记录双向留出测试，scene-experiment.npz 为全量再训练的本地实验参数。日常运行不加载实验权重，不依赖 PyTorch 或在线 AI 接口。
