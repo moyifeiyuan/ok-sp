@@ -21,6 +21,9 @@ class PuzzleBlocked(Stop):pass
 class Encounter(Stop):pass
 
 def checkpoint(report):
+    if report.get('mode')=='material':
+        from material_trip import FILE
+        return write_json(DATA/FILE,report)
     if report.get('mode')=='river':
         from river_hunt import FILE
         return write_json(DATA/FILE,report)
@@ -314,6 +317,8 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
             if ready(c):
                 f=position(c,f,walk_only=True)
                 continue
+            if report.get('mode')=='material' and report['steps']>=64:
+                raise Blocked('材料路线超过步数上限')
             gap=f.distance(m)
             if 14<=gap<=55:report['approach']=[f.x,f.y]
             if last and d<12 and any(p==[round(f.x),round(f.y)] for p in trail[-4:-1]) and misses>=2:
@@ -338,7 +343,7 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
                     checkpoint(report)
                 step_over(c,k)
             else:c.walk(k,sec)
-            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt','river') else position(c,f)
+            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt','river','material') else position(c,f)
             if desc=='短跳' and f.distance(old)<2:
                 info=Page(words(c.grab(),(640,90,1280,223),1.65))
                 if info.any('当前角色无法完成操作'):
@@ -426,7 +431,7 @@ def candidates(at,ids,done,f,safes=False):
         if not felix_route.calibrated():result=[m for m in result if m.id!=felix_route.ID]
         result.sort(key=lambda m:m.dist(f.x,f.y)+(400 if done.get(m.id)=='受阻' else 0)+sort_penalty(at,m,done))
     return result
-def resume_report(at,count,ids,ticket,safes=False):
+def resume_report(at,count,ids,ticket,safes=False,*,all_mode=False):
     d=json.loads(STATE.read_text('utf8')) if STATE.exists() else {}
     # A new count/selection must not silently bypass an unresolved prior press.
     states=progress()
@@ -442,6 +447,12 @@ def resume_report(at,count,ids,ticket,safes=False):
         if m.item=='chest_safe' and state=='已确认':
             settle_safe(m,d)
         elif state=='已确认':
+            if all_mode:
+                import collection
+                row=collection.load('开箱记录').get(key)
+                ensure(collection.linked({key:row},key,d),'未核实上次开箱凭据')
+                d.setdefault('receipts',{})[key]=collection.reward(row)
+                d.setdefault('receipt_tickets',{})[key]=d['ticket']
             if key not in d['opened']:d['opened'].append(key)
             d['pending']=None
         elif state in ('操作待定','待核验'):
@@ -456,10 +467,11 @@ def resume_report(at,count,ids,ticket,safes=False):
         else:
             d['pending']=None
         write_json(STATE,d)
-    resume=d.get('safes',False)==safes and d.get('goal')==count and d.get('ids')==ids and (resolving or d.get('phase') in ('寻路','核对交互','核对奖励','已确认','暂停'))
+    resume=d.get('all_mode',False)==all_mode and d.get('safes',False)==safes and d.get('goal')==count and d.get('ids')==ids and (resolving or d.get('phase') in ('寻路','核对交互','核对奖励','已确认','暂停'))
     if not resume and d.get('ticket')!=ticket:
         d=dict(goal=count,ids=ids,safes=safes,opened=[],skipped={},phase='找箱',target='',uncertain=[],reroutes=0)
     d['ticket']=ticket
+    if all_mode:d['all_mode']=True
     d.setdefault('uncertain',[])
     write_json(STATE,d)
     return d
@@ -554,6 +566,7 @@ def settle_safe(m,d):
         if state.get('ticket')==d['ticket'] and state.get('phase')=='已入阁楼':
             d['loft_job']=d['ticket']
     d.setdefault('receipts',{})[m.id]=evidence
+    if d.get('all_mode'):d.setdefault('receipt_tickets',{})[m.id]=d['ticket']
     d.update(pending=None,phase='达到目标' if len(d['opened'])>=d['goal'] else '已确认')
     write_json(STATE,d)
 
@@ -594,6 +607,9 @@ def resume_position(c,at,d):
         ensure('SP3558' in d['opened'] and d.get('safes'),'本轮未确认阁楼锁箱')
         companion=at.db.get('SP1874')
         f=position(c,walk_only=True)
+        if d.get('all_mode') and companion:
+            import collection
+            if not collection.options(at,[companion],progress()):companion=None
         if (not d['ids'] or 'SP1874' in d['ids']) and companion and eligible(companion) and (
                 companion.id not in d['skipped'] and progress().get(companion.id) not in FINAL and
                 f.distance(companion)<11.5 and prompt(c.grab(),companion)):
@@ -611,10 +627,17 @@ def resume_position(c,at,d):
         return f
     return position(c)
 
-def collect(c,at,count,ids,ticket,*,safes=False):
+def collect(c,at,count,ids,ticket,*,safes=False,all_mode=False):
     validate(at,count,ids,safes)
+    if all_mode:
+        import collection
+        ensure(not ids,'自动收集不接受指定路线')
+        collection.guard(count,safes)
     c.begin()
-    d=resume_report(at,count,ids,ticket,safes)
+    if all_mode:
+        collection.guard(count,safes)
+        d=resume_report(at,count,ids,ticket,safes,all_mode=True)
+    else:d=resume_report(at,count,ids,ticket,safes)
     if d.get('phase')=='待核验':raise Stop('上次开箱回执不明确，未继续巡查')
     if budget(d)>0:
         if not exploring(c.grab()):
@@ -635,6 +658,9 @@ def collect(c,at,count,ids,ticket,*,safes=False):
             break
         done=progress()
         options=[m for m in candidates(at,ids,done,f,safes) if m.id not in d['skipped'] and m.id not in d['opened']]
+        if all_mode:
+            collection.guard(count,safes)
+            options=collection.options(at,options,done)
         if not options:break
         m=choose_target(at,options,done,f,d)
         if m is None:
@@ -793,6 +819,10 @@ def opening(c,m,f,*,detect=None,room=False):
 def verify_chest(c,m,f,d):
     if not opening(c,m,f):raise MissingPrompt('未核实 F 开箱提示')
     ensure(budget(d)>0 and not d.get('pending'),'本轮开箱次数已达上限或有未核对操作')
+    if d.get('all_mode'):
+        import collection
+        collection.guard(d['goal'],d['safes'])
+        ensure(progress().get(m.id)!='受阻','此点已受阻，未交互')
     ensure(progress().get(m.id) not in FINAL,'刚刚已核验或已发送 F')
     d.update(phase='核对奖励',pending=m.id,pending_at=time.time())
     write_json(STATE,d)
@@ -924,6 +954,7 @@ def save_evidence(m,d,evidence):
         row={'证据':'双帧奖励回执','ticket':d['ticket'],'at':int(time.time()),**evidence}
         write_json(log,{**old,m.id:row})
     d.setdefault('receipts',{})[m.id]=evidence
+    if d.get('all_mode'):d.setdefault('receipt_tickets',{})[m.id]=d['ticket']
     d['pending']=None
     d['opened'].append(m.id)
     d.update(phase='达到目标' if len(d['opened'])>=d['goal'] else '已确认')

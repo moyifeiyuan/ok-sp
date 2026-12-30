@@ -3,9 +3,10 @@ import time
 from dataclasses import asdict
 from atlas_store import WORLD as DATA,write_json,progress,mark
 from client import Stop
-def remember(fix,*,nearby=None):
+def remember(fix,*,nearby=None,observation=None):
     data=dict(**asdict(fix),at=time.time())
     if nearby is not None:data['nearby']=nearby
+    if observation:data['observation']=observation
     write_json(DATA/'上次定位.json',data)
 def go(c,m,loc,limit=26,*,waypoint=False):
     if not m.walkable:raise Stop('该点不适合地面自动走位')

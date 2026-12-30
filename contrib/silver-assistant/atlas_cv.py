@@ -82,7 +82,8 @@ class Locator:
             if prior and current.distance(prior)<3 and abs((current.angle-prior.angle+180)%360-180)<3.2:
                 if with_cue:
                     from oksp_signals import nearby
-                    return current,nearby(last_frame,a)
+                    from collect_view import inspect_pair
+                    return current,nearby(last_frame,a),inspect_pair(last_frame,a)
                 return current
             if with_cue:last_frame=a
             prior=current

@@ -99,9 +99,12 @@ def operate(c,op,at,ident,points):
     loc=Locator()
     if op=='locate':
         from oksp_signals import describe
-        f,cue=loc.stable(c,with_cue=True)
-        remember(f,nearby=cue)
-        return f'地面 {f.x:.0f}, {f.y:.0f}   匹配点 {f.count}   误差 {f.error:.2f} px   '+describe(cue)
+        from collect_view import report
+        f,cue,prompt=loc.stable(c,with_cue=True)
+        observation=report(at,f,cue,prompt)
+        remember(f,nearby=cue,observation=observation)
+        detail='   现场 F · '+prompt if observation else ''
+        return f'地面 {f.x:.0f}, {f.y:.0f}   匹配点 {f.count}   误差 {f.error:.2f} px   '+describe(cue)+detail
     m=at.db[ident]
     if op=='liquid' and not can_hold(m):raise Stop('该点不支持液银试抓')
     if op=='chest' and m.item not in SIMPLE:raise Stop('选中的点不支持自动开箱')

@@ -7,7 +7,7 @@ from client import ct,api,con,gui,Stop,down
 
 STATE=DATA/'任务摘要.json'
 CANCEL=DATA/'停止请求.json'
-OPS={'wall','river','recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
+OPS={'gatherroute','gather','collect','wall','river','recover','prism','gateview','gateaim','puzzle','safe','chests','hunt','wolves','requirements','train','daily','claim','fight','inspect','liquid','book','walk','chest','locate'}
 
 def launch(op,ident,points):
     if op not in OPS:raise Stop('不支持的操作')
@@ -26,6 +26,12 @@ def launch(op,ident,points):
 
 def outcome(op,ident,ticket,exc=None):
     # Check durable state even on exceptions between input and receipt.
+    if op=='gatherroute' and exc is None:
+        import material_route as route,collection
+        if not route.complete(collection.load(route.FILE),ticket):return '目标未达'
+    if op=='gather' and exc is None:
+        from material_trip import saved,complete
+        if not complete(saved(),ident,ticket):return '目标未达'
     if op=='wall' and exc is None:
         from wall_clue import saved,complete
         if not complete(saved(),ticket):return '目标未达'
@@ -52,10 +58,10 @@ def outcome(op,ident,ticket,exc=None):
         state=progress().get(ident)
         if state in ('待核验','操作待定'):return '待核验'
         if exc is None and state!='已确认':return '目标未达'
-    if op in ('chest','liquid','chests'):
+    if op in ('chest','liquid','chests','collect'):
         from atlas_store import progress
         states=progress()
-        if op=='chests':
+        if op in ('chests','collect'):
             path=WORLD/'宝箱巡查.json'
             d=json.loads(path.read_text('utf8')) if path.is_file() else {}
             if d.get('pending') or any(states.get(k) in ('待核验','操作待定') for k in d.get('uncertain',[])):
@@ -118,6 +124,20 @@ def worker(op,ident,encoded,ticket,pid):
             from chest_run import approach_puzzle
             if not (points==[] or (isinstance(points,list) and len(points)==1 and points[0] is True)) or ident not in at.db or not is_puzzle(at.db[ident]) or not at.db[ident].walkable:
                 raise Stop('无效的机关寻路参数')
+        elif op=='gatherroute':
+            import material_route
+            if ident!='-' or type(points)!=list or len(points)!=2:raise Stop('路线参数异常')
+            material_route.validate(*points)
+        elif op=='gather':
+            import material_trip
+            if points!=[]:raise Stop('不接受自定义路线')
+            material_trip.target(at,ident)
+        elif op=='collect':
+            import collection
+            if ident!='-' or type(points)!=list or len(points)!=2:raise Stop('无效的自动收集参数')
+            from chest_run import validate as validate_collection
+            validate_collection(at,points[0],[],points[1])
+            collection.guard(*points)
         elif op=='chests':
             from chest_run import validate,collect
             if ident!='-' or type(points)!=list or len(points) not in (2,3):raise Stop('无效的巡查参数')
@@ -152,6 +172,9 @@ def worker(op,ident,encoded,ticket,pid):
             if op=='wall':return run_wall(c,at,at.db[ident],ticket)
             if op=='safe':return run_safe(c,at,at.db[ident],ticket)
             if op=='puzzle':return approach_puzzle(c,at,at.db[ident],ticket,defend=bool(points))
+            if op=='gatherroute':return material_route.run(c,at,*points,ticket)
+            if op=='gather':return material_trip.run(c,at,ident,ticket)
+            if op=='collect':return collection.run(c,at,*points,ticket)
             if op=='chests':return collect(c,at,*points[:2],ticket=ticket,safes=points[2] if len(points)>2 else False)
             if op in ('inspect','wolves','requirements','train','daily','claim','fight'):
                 from growth import begin_idle,inspect
@@ -175,9 +198,9 @@ def worker(op,ident,encoded,ticket,pid):
                 return fight(c) if op=='fight' else daily(c,op=='claim')
             if op!='locate':c.begin()
             return operate(c,op,at,ident,points)
-        if op in ('wall','river','recover','train','wolves','hunt','chests','puzzle','safe','prism'):
+        if op in ('gatherroute','gather','wall','river','recover','train','wolves','hunt','collect','chests','puzzle','safe','prism'):
             from resumable import run_resumable,TaskReader
-            result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op=='chests' else 480 if op in ('wall','puzzle','safe','prism') else 960 if op in ('train','hunt','river') else 160)
+            result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op in ('chests','collect') else 480 if op in ('wall','puzzle','safe','prism') else 960 if op in ('train','hunt','river','gatherroute') else 160)
         else:
             if cancelled():raise Stop('任务已取消')
             if stop.observe(down(con.VK_F9),gui.GetForegroundWindow(),g.hwnd):raise Stop(stop.reason)

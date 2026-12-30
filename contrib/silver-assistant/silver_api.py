@@ -8,12 +8,12 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.10.1'
-TASKS={'WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+VERSION='2.11.0'
+TASKS={'GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'ChestProof','HuntProof','GateView','Status','Map','Team','Locate'}
-KEYS={'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+KEYS={'GatherRoute':{'material','count'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
       'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
@@ -45,7 +45,13 @@ def prepare(at,name,p):
         validate_gate(at.db[p['id']])
         if name=='GateAim' and p.get('commit'):
             check(progress().get(p['id']) not in ('已确认','操作待定','待核验'),'已处理或待核验')
-    if name=='ChestRun':
+    if name=='GatherRoute':
+        import material_route
+        material_route.validate(p.get('material'),p.get('count',3))
+    if name=='Gather' and ('id' in p or p.get('commit')):
+        from material_trip import target
+        target(at,p.get('id'))
+    if name in ('ChestRun','CollectAll'):
         from chest_run import validate as validate_chests
         validate_chests(at,p.get('count',3),p.get('ids',[]),p.get('safes',False))
     if name=='Prism':
@@ -104,7 +110,7 @@ def get_json(path):
 def snapshot():
     g=game()
     return dict(version=VERSION,game=g.state,last_fix=get_json(WORLD/'上次定位.json'),last_task=get_json(STATE),
-                prism=get_json(WORLD/'光釜进度.json'),hunt=get_json(WORLD/'寻怪材料.json'),training=get_json(DATA/'厄什栗断点.json'),chests=get_json(WORLD/'宝箱巡查.json'),
+                gather=get_json(WORLD/'材料走访.json'),prism=get_json(WORLD/'光釜进度.json'),hunt=get_json(WORLD/'寻怪材料.json'),training=get_json(DATA/'厄什栗断点.json'),chests=get_json(WORLD/'宝箱巡查.json'),
                 wall=get_json(WORLD/'锁箱线索.json'),river=get_json(WORLD/'河岸巡猎.json'),puzzle=get_json(WORLD/'机关寻路.json'),safe=get_json(WORLD/'锁箱任务.json'),
                 completed=sum(s=='已确认' for s in progress().values()),tasks=list(TASKS))
 def process(at,name,p,cancel,control,notify):
@@ -161,7 +167,7 @@ def process(at,name,p,cancel,control,notify):
         rows=at.around(x,y,p.get('kind','全部'),p.get('zone','全部'),p.get('layer','surface'),hidden,p.get('query',''),p.get('route',False))
         from atlas_guide import terrain
         return dict(available=at.available,revision=WORLD.name,total=len(rows),points=[dict(id=m.id,z=m.z,terrain=terrain(at,m) if m.kind in ('宝箱','解谜') else None,name=m.name,x=m.x,y=m.y,zone=m.zone,layer=m.floor,
-             code=m.code,note=m.note,walkable=m.walkable,state=done.get(m.id,''),pin=m.pin,seq=m.seq) for m in rows[:p.get('limit',10)]])
+             code=m.code,note=m.note,walkable=m.walkable,can_gather=m.item=='material' and not m.uncertain,state=done.get(m.id,''),pin=m.pin,seq=m.seq) for m in rows[:p.get('limit',10)]])
     if name=='Prism':
         from prism_task import POINT,validate as validate_prism
         check(p.get('id')==POINT and POINT in at.db,'暂只支持 SP2998 的调查和登台')
@@ -219,6 +225,21 @@ def process(at,name,p,cancel,control,notify):
     if name=='Hunt' and p.get('commit') is not True:
         return dict(preview=True,task=name,action='未发送输入',target='喷泉附近狼人',max_encounters=1,
             steps=['沿街寻路','探查狼人','确认战斗','核实铁血爪牙'])
+    if name=='GatherRoute' and not p.get('commit'):
+        import material_route
+        return dict(task=name,**material_route.preview(at,p['material'],p.get('count',3)))
+    if name=='Gather' and not p.get('commit'):
+        from material_trip import preview
+        return dict(preview=True,task=name,**preview(at,p.get('id')))
+    if name=='CollectAll':
+        import collection
+        plan=collection.snapshot(at,p.get('count',3),p.get('safes',False))
+        if not p.get('commit'):
+            return dict(preview=True,task=name,action='只读清单，未发送输入',**plan)
+        if not control:raise PermissionError('此实例没有启用控制权限')
+        if not plan['can_start']:
+            return dict(stage='待核验' if plan['pending'] else '目标未达',
+                        goal_met=False,result=plan['blocked_reason'],collection=plan)
     if name=='ChestRun' and p.get('commit') is not True:
         from chest_run import pool,FINAL,candidates,estimates,point
         done=progress()
@@ -245,6 +266,8 @@ def process(at,name,p,cancel,control,notify):
     args=[p['max_level']] if name=='Train' else p.get('via',[])
     if name=='Train' and p.get('allow_blue'):args.append(True)
     if name=='Puzzle' and p.get('defend'):args=[True]
+    if name=='GatherRoute':args=[p['material'],p.get('count',3)]
+    if name=='CollectAll':args=[p.get('count',3),p.get('safes',False)]
     if name=='ChestRun':
         args=[p.get('count',3),p.get('ids',[])]
         if p.get('safes'):args.append(True)
@@ -266,6 +289,18 @@ def process(at,name,p,cancel,control,notify):
     if data.get('stage') not in UNFINISHED and data.get('stage')!='结束':
         raise Stop(data.get('result','任务停止'))
     if data['stage'] in UNFINISHED:data['goal_met']=False
+    if name=='GatherRoute':
+        import material_route
+        info=get_json(WORLD/(material_route.FILE+'.json')) or {}
+        if info.get('ticket')==ticket:data['gather_route']=info
+        data['goal_met']=data['stage']=='结束' and material_route.complete(info,ticket)
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
+    if name=='Gather':
+        import material_trip
+        obs=material_trip.saved()
+        if obs.get('ticket')==ticket and obs.get('target')==ident:data['gather']=obs
+        data['goal_met']=data['stage']=='结束' and material_trip.complete(obs,ident,ticket)
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='WallClue':
         import wall_clue
         latest=wall_clue.saved()
@@ -286,13 +321,21 @@ def process(at,name,p,cancel,control,notify):
         hunt=data.get('hunt',{})
         data['goal_met']=data['stage']=='结束' and hunt.get('phase')=='verified' and bool(hunt.get('drops'))
         if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
-    if name=='ChestRun':
+    if name in ('CollectAll','ChestRun'):
         results=get_json(WORLD/'宝箱巡查.json') or {}
         if results.get('ticket')==ticket:
             data['chests']=results
             if results.get('pending'):data['stage']='待核验'
             data['goal_met']=data['stage']=='结束' and results.get('phase')=='达到目标'
         else:data['goal_met']=False
+        if name=='CollectAll':
+            data['collection']=collection.snapshot(at,*args)
+            if data['collection']['pending']:data.update(stage='待核验',goal_met=False)
+            data['batch_complete']=bool(data['goal_met'] and collection.verified_batch(results,args[0]))
+            data['goal_met']=(data['batch_complete'] and data['collection']['all_marked']
+                              and data['collection']['reward_confirmed']==data['collection']['tracked'])
+            if data['batch_complete'] and not data['goal_met']:
+                data['result']='本批已结束，清单还剩 '+str(data['collection']['remaining'])+' 个点'
         if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='Prism':
         from prism_task import POINT,validate as validate_prism

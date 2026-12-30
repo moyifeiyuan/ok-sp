@@ -1,4 +1,4 @@
-白银之城 2.10.1   /   本机接口
+白银之城 2.11.0   /   本机接口
 
 本程序提供 Python、命令行和本机 HTTP 三种调用方式。它沿用了本机 MAA 的添加任务、启动、查询和停止流程。任务类型、参数和结果为本项目专用，不能直接加载 MaaCore.dll 或导入方舟关卡。
 参考 https://docs.maa.plus/zh-cn/protocol/
@@ -195,3 +195,25 @@ Locate 的 fix.nearby 包含 color、reach、angle。颜色为 red、gold、plai
 压缩包和公开源码没有附带这组模型。缺少模型、校验失败或 RapidOCR 版本不匹配时使用原内置识别。更新时保留已有的 oksp_models 文件夹。程序不会联网下载或启动第二个客户端。
 只读 ChestProof 的 oksp.backend 可能为 ppocrv6-small、default 或 null。null 表示该次没有调用物品栏 OCR，原任务凭据不匹配时没有 oksp 字段。
 如已有这组本机模型，可以在助手目录执行 .\runtime\python.exe -B oksp_models.py "本机 onnxocr 目录\models\ppocrv6\small"。独立源码使用自己的 Python 环境。仅适配 rapidocr-onnxruntime 1.2.3。只校验并复制指定的两个 ONNX 模型和字典，不加载来源目录下的代码，不覆盖现有文件。
+
+2.11.0  收集清单与材料走访
+
+「收集清单」和 Map 的 kind="收集" 列出宝箱、解谜、思维图钉、遗失包裹、文件等点位。地标、商店和重复活动不计入清单。地图上的手动标记单独统计，有奖励记录的数量见 reward_confirmed。清单只覆盖本机导入的类别。
+「自动收集」沿用开箱上限和四位锁箱选项。只从已有自动流程覆盖的地面箱子中选点，保留未核验记录，绕开已记为受阻或附近电门未解的普通箱。用相同设置可从中断处继续。现场 F 提示只用于观察，不凭位置、提示消失或到访自动标记其他收集物。
+地图页可按「采集物」「突破材料」和四种材料名称筛选。材料会刷新，单独统计。选择通过高度筛选的点可用「走访所选点」，只在后台移动和观察。指定点走访一次，起点距离上限 420 地图像素，遇敌或反复受阻会停。不会按 F、传送或购买。只有出发前物品栏为空且到达后两张不同画面读到同名材料和数量，才报告入账。可能漏掉过早消失的提示。
+「同类巡采 3 处」按所选材料的名称从当前位置选点，每处走完重新定位，下一处只考虑 95 地图像素内的同类材料。近 6 小时内本批和近期巡采走访过的点暂不重复选择，这只是任务去重窗口。受阻会停止。最近一次到点的右侧物品栏局部裁图仅用于本机复核，保存在地图存档的材料栏复核.npz。
+本机材料表只提供跨服参考，未保证国服刷新状态、数量、楼层或通路。必须先导入适配的本机地图。已导入时保留 local_maps 目录。新安装可自行准备 material_map.py 中 HASHES 列出的 13 份原始 JSON，用下方命令导入后重启助手。支持 BinData 与 TextMaps 的上级目录或仅含这些文件的平铺目录。只读指定 JSON，不运行第三方程序，不下载数据。
+来源 https://github.com/alt3ri/SilverPalace_Data/tree/4d0e8c8915aa4e571c1daaea369494e05bf82687
+python -B -X utf8 material_map.py "本机数据目录"
+
+本机接口
+
+python api_cli.py run CollectAll
+python api_cli.py run CollectAll --params '{"count":3,"safes":true}'
+python api_cli.py run Map --params '{"kind":"突破材料","limit":10}'
+python api_cli.py run Gather
+python api_cli.py run GatherRoute --params '{"material":"金枝槲寄生","count":2}'
+
+CollectAll 默认只读。count 为单批上限，取 1 至 293，默认 3。safes 默认 false。只有同时给 --control 和 "commit":true 才会执行。pending 列出待核验编号。automatic 仅列部分附近候选，statuses.automatic 为结构上支持的数量，不保证能走到。batch_complete 要求本批凭据齐全。goal_met 只在整张清单都有凭据时成立。未完成整张清单会返回 incomplete 或 pending_review，调用方应检查 batch_complete、remaining 和 blocked_reason，勿循环重发。
+Gather 不传参时列出本机材料目录。传入 Map 返回的 can_gather 为 true 的 id 可预览距离和路线。另给 --control 和 "commit":true 才开始走访。若只走到附近而没有双帧物品凭据，结果为 incomplete。暂停后从实际位置重新定位，材料路线、宝箱巡查和锁箱任务分别保存。
+GatherRoute 接收 material 和可选 count（1 到 6，默认 3），默认仅预览。同一材料及数量可接着走完中断的批次。执行需要 --control 和 "commit":true。返回的 gather_route.reached 记录实到数，verified_count 只计已核实的材料，不能用实到数估计背包数量。
