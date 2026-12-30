@@ -152,6 +152,9 @@ def worker(op,ident,encoded,ticket,pid):
             if ident!='-' or points!=[]:raise Stop('参数不正确')
         elif op=='walk':at.resolve_walk(ident)
         elif ident not in at.db:raise Stop('未找到地图编号')
+        auto_walk=op=='walk' and points==[] and ident.startswith('SP')
+        if auto_walk:
+            walk_state=dict(mode='walk',ticket=ticket,steps=0,reroutes=0,target=ident,phase='寻路')
         def action(c):
             if c.pid!=g.pid or c.hwnd!=g.hwnd: raise Stop('窗口已变化')
             if op in ('gateview','gateaim'):
@@ -160,6 +163,9 @@ def worker(op,ident,encoded,ticket,pid):
                 write_json(WORLD/'电门视角.json',dict(ticket=ticket,**result))
                 state='对准' if result['aligned'] else '有偏差'
                 return f"{ident} {state}，横纵偏差 {result['offset']}，调整 {result['moves']} 次。未操作机关"
+            if auto_walk:
+                from atlas_walk import navigate
+                return navigate(c,at,at.db[ident],walk_state)
             if op=='river':
                 from river_hunt import run as go_river
                 return go_river(c,at,ticket)
@@ -199,7 +205,7 @@ def worker(op,ident,encoded,ticket,pid):
                 return fight(c) if op=='fight' else daily(c,op=='claim')
             if op!='locate':c.begin()
             return operate(c,op,at,ident,points)
-        if op in ('gatherroute','gather','wall','river','recover','train','wolves','hunt','collect','chests','puzzle','safe','prism'):
+        if auto_walk or op in ('gatherroute','gather','wall','river','recover','train','wolves','hunt','collect','chests','puzzle','safe','prism'):
             from resumable import run_resumable,TaskReader
             result=run_resumable(g,cancelled,report,action,TaskReader,timeout=1800 if op in ('chests','collect') else 480 if op in ('wall','puzzle','safe','prism') else 960 if op in ('train','hunt','river','gatherroute') else 160)
         else:
@@ -214,7 +220,9 @@ def worker(op,ident,encoded,ticket,pid):
                 from resumable import TaskReader
                 reader=TaskReader
             with reader(stop,report,timeout=65 if op in ('gateview','gateaim') else 150) as c:result=action(c)
-        report(result,outcome(op,ident,ticket))
+        stage=outcome(op,ident,ticket)
+        if auto_walk and walk_state.get('phase')!='到附近':stage='目标未达'
+        report(result,stage)
     except Exception as exc:
         try:stage=outcome(op,ident,ticket,exc)
         except Exception:stage='停止'

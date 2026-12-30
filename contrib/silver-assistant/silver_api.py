@@ -8,7 +8,7 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.13.0'
+VERSION='2.14.0'
 TASKS={'GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
@@ -368,6 +368,12 @@ def process(at,name,p,cancel,control,notify):
         obj=get_json(WORLD/'图钉恢复.json') or {}
         if obj.get('ticket')==ticket:data['recovery']=obj
         data['goal_met']=data['stage']=='结束' and data.get('recovery',{}).get('stage')=='可用'
+        if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
+    if name=='Walk' and not args and ident.startswith('SP'):
+        obj=get_json(WORLD/'地面走位.json') or {}
+        if obj.get('ticket')==ticket and obj.get('target')==ident:data['navigation']=obj
+        data.update(interacted=False,collected=False,goal_met=data['stage']=='结束'
+                    and data.get('navigation',{}).get('phase')=='到附近')
         if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
     if name=='Locate':data['fix']=get_json(WORLD/'上次定位.json')
     return data

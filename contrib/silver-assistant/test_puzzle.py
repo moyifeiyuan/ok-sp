@@ -267,6 +267,38 @@ class GridArrivalTests(MapCase):
         self.assertIsNone(read(self.lines()+[Word('1m',117,515)]))
         with self.assertRaises(Stop):read(self.lines()+[Word('支付',175,554)])
 
+    def test_church_gate_enters_from_south_and_keeps_custom_route(self):
+        from dataclasses import replace
+        grid=replace(self.m,id='SP2283',x=4968,y=612.8)
+        a=cr.point(4996.23,618.35)
+        b=cr.point(4974.47,612.42)
+        for f in [a,b,cr.point(5110,702)]:
+            line=cr.itinerary(f,grid,[])
+            self.assertEqual([(q.x,q.y) for q in line[-2:]],[(4980,630),(4968,612.8)])
+        self.assertEqual(cr.route(cr.point(4969,616),grid),[grid])
+        self.assertFalse(cr.church_grid(a,replace(grid,id='SP2284')))
+        write_json(self.world/'途经点'/'SP2283.json',[[4982,633]])
+        self.assertEqual(cr.route(a,grid)[0].x,4982)
+
+    def test_rail_at_six_pixels_hands_off_to_real_grid_objective(self):
+        f=cr.Fix(self.m.x+6.48,self.m.y,0,1.37,28,.39)
+        for title,expected in [('关闭故障电网<','到附近'),('关闭故障电网?','距离未核实')]:
+            rows=self.lines('3m')
+            rows[0]=Word(title,176,423,.8)
+            rows[2]=Word('3m',109,522,.59)
+            rows.append(Word('551m',525,433,.72))
+            tile=[Word('3m',109,522,.66)]
+            with patch.object(cr,'position',return_value=f),patch.object(cr,'exploring',return_value=True), \
+                    patch.object(cr,'words',side_effect=[rows,tile,rows,tile]):
+                cr.approach_puzzle(self.c,self.at,self.m,'rail')
+            state=json.loads((self.world/'机关寻路.json').read_text('utf8'))
+            self.assertEqual(state['phase'],expected)
+            self.assertEqual(state['steps'],0)
+            self.assertFalse(state['grid']['solved'])
+        self.c.walk.assert_not_called()
+        self.c.tap.assert_not_called()
+        self.c.button.assert_not_called()
+
     def test_two_frames_and_floor(self):
         from atlas_job import outcome
         for a,b,phase,ok in [('4m','4m','到附近',True),('6m','6m','复核楼层',False),

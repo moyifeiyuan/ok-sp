@@ -21,6 +21,7 @@ class PuzzleBlocked(Stop):pass
 class Encounter(Stop):pass
 
 def checkpoint(report):
+    if report.get('mode')=='walk':return write_json(DATA/'地面走位.json',report)
     if report.get('mode')=='material':
         from material_trip import FILE
         return write_json(DATA/FILE,report)
@@ -98,7 +99,30 @@ def combat(c,*,strict=False):
 
 def point(x,y):return Fix(x,y,0,1,0,0)
 STAIRS=[(3328,741),(3304,739),(3309,722),(3306,703),(3290,683),(3279,665),(3283,633),(3285,610)]
+def church_grid(f,m):
+    # A 3 m reading is possible on BOTH sides of the stone railing.
+    # Approach the platform through its southern opening.
+    if (m.id!='SP2283' or m.item!='explore_grid' or not m.walkable
+            or m.dist(4968,612.8)>2 or not (4972<=f.x<=5120 and 585<=f.y<=720)):
+        return []
+    from dataclasses import replace
+    bends=[]
+    if f.x>5012:
+        bends.append((5000,618))
+    if f.x<4981 and f.y<619:
+        bends.append((4983,619))
+    if f.x>4982 or f.y<626:
+        bends.append((4980,630))
+    if not bends:return []
+    return [replace(m,x=x,y=y) for x,y in bends]+[m]
+
+
 def route(f,m):
+    if getattr(m,'id',None)=='SP2283':
+        custom=paths.saved(f,m)
+        if custom:return custom
+        approach=church_grid(f,m)
+        if approach:return approach
     if f.distance(m)<20:return [m]
     custom=paths.saved(f,m)
     if custom:return custom
@@ -117,6 +141,9 @@ class Collision(Exception):
         super().__init__(why)
 
 def planned(f,m,blocks):
+    if paths.leaving_park(f,m):return paths.park_exit(f,m,blocks)
+    tram=paths.tram_approach(f,m,blocks)
+    if tram is not None:return tram
     line=paths.plan(f,m,blocks)
     if line or not eligible(m):return line
     # A collision on one face may cover the marker itself. A six-pixel
@@ -155,6 +182,10 @@ def grid_retry(f,m,line,failed,blocks):
 
 def itinerary(f,m,blocks):
     line=route(f,m)
+    if len(line)==1:
+        if paths.leaving_park(f,m):return paths.park_exit(f,m,blocks)
+        tram=paths.tram_approach(f,m,blocks)
+        if tram is not None:return tram
     if getattr(m,'item',None)=='explore_grid' and len(line)>1 and all(getattr(p,'id',None)==m.id for p in line):
         return grid_legs(f,line,blocks)
     if paths.obstructed(f,line,blocks):return planned(f,m,blocks)
@@ -208,6 +239,8 @@ def travel(c,m,f,report):
         line=itinerary(f,m,blocks)
     for attempt in range(report.get('target_reroutes',0),3):
         if not line:raise Blocked('没有可避开已知障碍的地面路线')
+        if report.get('mode')=='walk' and paths.length(f,line)>650:
+            raise Blocked('规划路线超过单次地面走位范围')
         learn=report.get('mode')=='hunt' and attempt>0
         chain=[f] if learn else None
         try:
@@ -289,9 +322,11 @@ def passed_corner(f,goal,nxt):
     return (x*dx+y*dy)/length>=4.5 and abs(x*dy-y*dx)/length<=4.5
 
 def material_limit(report):
-    # The surveyed terrace exit gets a small additional street budget only
-    # after confirming the landing. Collisions still share the same two retries.
-    return 96 if report.get('transit') and report.get('street_reached') else 64
+    if not (report.get('transit') and report.get('street_reached')):return 64
+    from material_transit import MILESTONES
+    stage=report.get('road_stage',0)
+    if type(stage)!=int or not 0<=stage<=len(MILESTONES):stage=0
+    return 96+24*stage
 
 
 def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
@@ -316,13 +351,19 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
                     c.log('已转入下一段直街，不回头追路口坐标')
                     break
             d=f.distance(goal)
-            if d<=(3.5 if offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last or getattr(m,'item',None)=='explore_grid' else 4.5 if 3299<goal.x<3313 else 9):break
+            gate=not last and (goal.x,goal.y) in paths.TIGHT_BENDS
+            # A railing can separate the character and the grid centre.
+            # Hand off to the two-frame objective check within its 7px range.
+            if last and report.get('mode')=='puzzle' and m.item=='explore_grid' and d<=7:break
+            if d<=(3.5 if gate or offset_goal or precise or report.get('alternate')=='绕过近处台阶' else 5.6 if last or getattr(m,'item',None)=='explore_grid' else 4.5 if 3299<goal.x<3313 else 9):break
             if (last or offset_goal) and f.distance(m)<11.5 and eligible(m) and prompt(c.grab(),m):return f
             if looping(trail):raise Collision(f,goal,'连续停滞或往返，停止重复尝试')
             from field_runner import ready
             if ready(c):
                 f=position(c,f,walk_only=True)
                 continue
+            if report.get('mode')=='walk' and report['steps']>=64:
+                raise Blocked('单次地面走位超过步数上限')
             if report.get('mode')=='material' and report['steps']>=material_limit(report):
                 raise Blocked('材料路线超过步数上限')
             gap=f.distance(m)
@@ -351,7 +392,7 @@ def follow(c,m,f,report,line,*,record=None,precise=False,next_street=None):
                     checkpoint(report)
                 step_over(c,k)
             else:c.walk(k,sec)
-            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt','river','material') else position(c,f)
+            f=position(c,f,walk_only=True) if report.get('mode') in ('puzzle','hunt','river','material','walk') else position(c,f)
             nav_observe.finish(sample,f)
             if desc=='短跳' and f.distance(old)<2:
                 info=Page(words(c.grab(),(640,90,1280,223),1.65))
@@ -1001,7 +1042,8 @@ def after_defense(c,d,m,f):
 def grid_distance(page,*,minimum=.61):
     """Read the grid objective, never an unrelated world marker or quest."""
     page.guard()
-    if not page.find('关闭故障电网',region=(112,390,221,448),minimum=.7):return None
+    # A tracked marker can overlay the right edge of this exact title.
+    if not page.find('关闭故障电网','关闭故障电网<',region=(112,390,221,448),minimum=.7):return None
     if not page.find('按下重置',region=(116,541,221,569),minimum=.60):return None
     desc=[w for w in page.items if 165<=w.x<=395 and 451<=w.y<=477 and w.score>=.70]
     if len(desc)==2:
@@ -1086,6 +1128,8 @@ def approach_puzzle(c,at,m,ticket,*,defend=False,check_lock=True):
         if m.item=='explore_grid':
             f,check=grid_arrival(c,f,m)
             ensure(progress().get(m.id) not in FINAL,'目标状态已改变')
+            if m.id=='SP2283' and m.dist(4968,612.8)<=2:
+                check['side']='south' if f.x<4973 and f.y>=615 else 'unverified'
             d['grid']=check
             if check['status']!='到附近':
                 d.update(phase=check['status'],last=[f.x,f.y])

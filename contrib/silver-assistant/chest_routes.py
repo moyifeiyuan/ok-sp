@@ -208,6 +208,54 @@ def grid_route(f,m,blocks,weights):
     if obstructed(f,route,blocks):return []
     return route
 
+# Both directions use the same gate. The 2-D map makes the hedge look
+# traversable. Never send a recovery segment across it after a collision.
+PARK_GATE=((4974,748),(4970,772),(4965,787),(4951,812),(4934,837),(4915,843))
+
+
+TIGHT_BENDS=frozenset(PARK_GATE+((4985,717),(4985,741),(5006,741),(5036,741),(4980,630)))
+
+
+def leaving_park(f,m):
+    return (4860<=f.x<=4978 and 757<=f.y<=895 and
+            4800<=m.x<=5070 and 605<=m.y<=730 and
+            getattr(m,'walkable',False) and getattr(m,'id','').startswith('SP'))
+
+
+def tram_approach(f,m,blocks):
+    # Cross the railing at its gap, keep to the road past the tram stop,
+    # then turn toward the building. A blocked corridor is not a pass.
+    if not (getattr(m,'walkable',False) and getattr(m,'id','').startswith('SP')
+            and 5030<=m.x<=5060 and 697<=m.y<=710
+            and 4900<=f.x<5025 and 707<=f.y<=754):return None
+    line=[]
+    if f.y<728:
+        if f.x>4996:return None
+        if f.x<4950:line.append(node(4945,716))
+        line.append(node(4985,717))
+        line.append(node(4985,741))
+    for x in (4974,5006,5036):
+        if x>f.x+5 and (not line or x>line[-1].x):line.append(node(x,741))
+    line.append(m)
+    if any(a.distance(b)>52 for a,b in zip([f]+line,line)) or obstructed(f,line,blocks):return []
+    return line
+
+
+def park_exit(f,m,blocks):
+    if not leaving_park(f,m):return []
+    if f.y<790 and (f.x<4957 or f.x>4978):return []
+    line=[node(x,y) for x,y in reversed(PARK_GATE) if y<f.y-3.5]
+    # Keep the approach from the western grove on the inside of the fence.
+    if f.y<=843 and f.x<4910 and f.y>=818:
+        line=[node(*p) for p in reversed(PARK_GATE)]
+    if not line or f.distance(line[0])>60 or obstructed(f,line,blocks):return []
+    tail=tram_approach(line[-1],m,blocks)
+    if tail is None:tail=plan(line[-1],m,blocks)
+    if not tail or tail[-1]!=m or any(p.y>755 for p in tail):return []
+    if length(f,line+tail)>f.distance(m)+185:return []
+    return line+tail
+
+
 def saved(f,m):
     path=DATA/'途经点'/(m.id+'.json')
     if not path.exists():return []

@@ -12,9 +12,22 @@ STREET=((4591,455),(4637,455),(4683,455),(4728,458),(4774,458),
         (5040,440),(5077,465),(5077,499),(5078,530),(5091,538),
         (5093,549),(5093,564),(5091,578),(5111,579),(5125,578),
         (5125,604),(5117,634),(5097,646),(5096,687),(5095,728),(5050,742),
-        (5006,741),(4974,748),(4970,772),(4965,787),(4951,812),(4934,837),(4915,843))
+        (5006,741),)+rt.PARK_GATE
 PATH=DESCENT+STREET
 GARDEN=('MT1103010','MT1103011')
+
+
+# Each earned leg covers a bounded piece of the lower road. No extra
+# steps for elapsed time, repeated visits or targets outside the corridor.
+MILESTONES=((4774,458),(5040,440),(5125,604),(5095,728),(4974,748))
+
+
+def credit(report,f,goal):
+    if not (report.get('transit') and report.get('street_reached')):return
+    level=report.get('road_stage',0)
+    if type(level)!=int or not 0<=level<len(MILESTONES):return
+    if rt.xy(goal)==MILESTONES[level] and f.distance(goal)<=9:
+        report['road_stage']=level+1
 
 
 def available(at,m):
@@ -53,7 +66,7 @@ def park(at,f,m):
     xs=[4860,4898,4934,4974] if f.x<4974 else [5034,5001,4974]
     pts=[rt.node(x,748) for x in xs if x==4974 or (f.x<4974 and x>f.x+6) or (f.x>=4974 and x<f.x-6)]
     if f.y>759:pts.insert(0,rt.node(f.x,747))
-    pts.extend(rt.node(*p) for p in ((4970,772),(4965,787),(4951,812),(4934,837),(4915,843)))
+    pts.extend(rt.node(*p) for p in rt.PARK_GATE[1:])
     if rt.obstructed(f,pts,rt.failed()) or any(a.distance(b)>52 for a,b in zip([f]+pts,pts)):return []
     return pts
 

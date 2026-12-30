@@ -329,6 +329,8 @@ def run(c,at,key,ticket,*,resume_ticket=None):
         if prior.get('ticket') in (ticket,resume_ticket or ticket):
             if prior.get('transit'):
                 d.update(transit=True,start=prior['start'],street_reached=bool(prior.get('street_reached')))
+                level=prior.get('road_stage',0)
+                if type(level)==int and 0<level<=len(transit.MILESTONES):d['road_stage']=level
             d['steps']=prior['steps']
             d['reroutes']=prior.get('reroutes',0)
             d['target_reroutes']=prior.get('target_reroutes',0)
@@ -338,7 +340,13 @@ def run(c,at,key,ticket,*,resume_ticket=None):
     if source is not None:source.subscribe(sampler)
     try:
         while True:
-            line=approach(at,f,m,allow_stairs=not d.get('target_reroutes',0))
+            # After descending, an overhead shortcut can send the player
+            # into a wall on the wrong floor. Rejoin only a clear lower road.
+            if d.get('transit') and d.get('street_reached') and f.y<717:
+                line=transit.path(at,f,m)
+                if not line:raise ch.Blocked('下层街道受阻或偏离已验证路段，未改走桥面')
+            else:
+                line=approach(at,f,m,allow_stairs=not d.get('target_reroutes',0))
             if not line:break
             c.log('使用本机通路或连续障碍绕行方案')
             d['exit_points']=len(line)
@@ -356,8 +364,11 @@ def run(c,at,key,ticket,*,resume_ticket=None):
                     while len(line)>1:
                         exact=transit.landing(line[0])
                         stop=1
-                        while stop<len(line)-1 and transit.landing(line[stop])==exact:stop+=1
+                        while (stop<len(line)-1 and transit.landing(line[stop])==exact
+                               and ch.paths.xy(line[stop-1]) not in transit.MILESTONES):stop+=1
                         f=ch.follow(c,m,f,d,line[:stop],precise=exact)
+                        transit.credit(d,f,line[stop-1])
+                        ch.checkpoint(d)
                         line=line[stop:]
                 stairs=m.id in GARDEN_IDS and tuple((p.x,p.y) for p in line[-len(STAIRS):])==STAIRS
                 precise=len(STAIRS)+1 if stairs else 1

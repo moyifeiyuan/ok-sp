@@ -193,3 +193,136 @@ class TransitTests(MapCase):
         self.assertTrue(all(y<485 for x,y in road.STREET if 4670<x<4800))
         with patch.object(ch.paths,'failed',return_value=[dict(x=4950,y=478,kind='fight')]):
             self.assertFalse(road.path(self.at,ch.point(4979,478),self.m))
+
+    def test_park_exit_joins_street_and_replans_only_through_gap(self):
+        m=replace(self.at.db['BX0101'],id='SP2588',x=5037,y=704)
+        start=ch.point(4897,875)
+        blocks=[dict(x=4956,y=772,radius=11)]
+        full=ch.itinerary(start,m,blocks)
+        self.assertEqual([ch.paths.xy(p) for p in full[:6]],list(reversed(ch.paths.PARK_GATE)))
+        self.assertEqual(full[-1],m)
+        for f in full[:5]:
+            line=ch.planned(f,m,blocks)
+            self.assertIn(ch.point(4974,748),line)
+            self.assertNotIn(f,line)
+            self.assertFalse(ch.paths.obstructed(f,line,blocks))
+        for kind in ('wall','fight'):
+            closed=blocks+[dict(x=4965,y=787,radius=11,kind=kind)]
+            self.assertFalse(ch.itinerary(start,m,closed))
+            self.assertFalse(ch.planned(start,m,closed))
+        self.assertFalse(ch.paths.park_exit(start,replace(m,uncertain=True),[]))
+        self.assertFalse(ch.paths.park_exit(ch.point(4891,769),m,[]))
+        self.assertFalse(ch.paths.park_exit(start,replace(m,y=875),[]))
+
+    def test_tram_exit_avoids_the_northern_planter(self):
+        f=ch.point(4950.64,709.25)
+        m=replace(self.at.db['BX0101'],id='SP2588',x=5037,y=704)
+        blocks=[dict(x=5012,y=724),dict(x=4996,y=756)]
+        line=ch.itinerary(f,m,blocks)
+        self.assertIn(ch.point(4985,741),line)
+        self.assertEqual(line[-1],m)
+        self.assertFalse(ch.paths.obstructed(f,line,blocks))
+        blocks.append(dict(x=5006,y=741,kind='fight',radius=25))
+        self.assertFalse(ch.itinerary(f,m,blocks))
+        self.assertFalse(ch.planned(f,m,blocks))
+
+    def test_resumed_auto_walk_preserves_budget_and_requires_two_fixes(self):
+        from atlas_walk import navigate
+        m=self.at.db['BX0101']
+        end=ch.point(m.x,m.y)
+        f=ch.point(m.x-34,m.y)
+        c=Mock()
+        d=dict(mode='walk',target=m.id,steps=25,reroutes=1,last=[f.x-4,f.y],start=[f.x-120,f.y])
+        with patch.object(ch,'position',return_value=f),patch.object(ch,'travel',return_value=end) as go, \
+                patch('atlas_walk.inspect_stop',return_value=end):
+            d['observation']=None
+            navigate(c,self.at,m,d)
+            go.assert_called_once_with(c,m,f,d)
+        self.assertEqual(d['steps'],25)
+        self.assertEqual(st.progress()[m.id],'到附近')
+        c.tap.assert_not_called()
+        self.assertFalse(ch.STATE.exists())
+        with patch.object(ch,'position',return_value=ch.point(f.x-100,f.y)),patch.object(ch,'travel') as go:
+            self.assertRaisesRegex(Stop,'断点',navigate,c,self.at,m,d)
+            go.assert_not_called()
+        st.mark(m.id,'待核验')
+        c.reset_mock()
+        self.assertRaises(Stop,navigate,c,self.at,m,d)
+        c.begin.assert_not_called()
+
+    def test_crossing_budget_requires_ordered_landmarks(self):
+        d=dict(self.d)
+        for p in [road.MILESTONES[1],(4724,484)]:
+            road.credit(d,ch.point(*p),ch.point(*p))
+        self.assertEqual(ch.material_limit(d),96)
+        for i,xy in enumerate(road.MILESTONES):
+            goal=ch.point(*xy)
+            road.credit(d,ch.point(goal.x+11,goal.y),goal)
+            self.assertEqual(ch.material_limit(d),96+24*i)
+            for _ in range(3):road.credit(d,goal,goal)
+            self.assertEqual(ch.material_limit(d),120+24*i)
+        self.assertEqual(ch.material_limit(dict(d,road_stage=600)),96)
+        self.assertEqual(ch.material_limit(dict(d,street_reached=False)),64)
+
+    def test_post_encounter_fix_stays_on_lower_road_if_resume_is_blocked(self):
+        f=ch.point(4723.8,484.38)
+        line=road.path(self.at,f,self.m)
+        self.assertLess(line[0].y,468)
+        c=Mock()
+        c.grab.return_value=np.zeros((40,40),np.uint8)
+        ch.checkpoint(dict(self.d,last=[4723.8,484.38],steps=77,target_reroutes=1))
+        with patch.object(ch,'position',return_value=f),patch.object(trip,'exploring',return_value=True), \
+                patch.object(ui,'read_items',return_value=ui.Items(ui.NONE)), \
+                patch.object(ch.paths,'failed',return_value=[dict(x=4774,y=458,radius=25,kind='fight')]), \
+                patch.object(ch,'travel') as go:
+            trip.run(c,self.at,'MT1','next',resume_ticket='first')
+        self.assertEqual(trip.saved()['phase'],'受阻')
+        self.assertEqual(trip.saved()['steps'],77)
+        go.assert_not_called()
+        c.walk.assert_not_called()
+
+    def test_gold_step_requires_two_clear_frames_and_unique_target(self):
+        from atlas_walk import fine_step,gold_matches
+        f=replace(ch.point(5110.32,702.99),angle=76.35,count=33,error=.30)
+        m=replace(self.at.db['BX0101'],id='SP3791',x=5114.6,y=705.5)
+        cue=dict(color='gold',reach='near',angle=44.1)
+        d=dict(mode='walk',steps=7,target=m.id,nearby=cue)
+        self.assertTrue(gold_matches(f,m,cue))
+        for edit in [dict(color='red'),dict(reach='far'),dict(angle=-41),dict(angle=None)]:
+            self.assertFalse(gold_matches(f,m,dict(cue,**edit)))
+        c=Mock()
+        c.grab.side_effect=[np.full((2,2),i) for i in range(8)]
+        with patch('field_runner.ready',return_value=False),patch('vision.exploring',return_value=True), \
+                patch('oksp_signals.nearby',return_value=cue),patch('oksp_receipt.LocalOCR'), \
+                patch.object(ui,'read_prompt',side_effect=[ui.Prompt(ui.NONE),ui.Prompt(ui.OTHER,'F','翻找'),
+                                                        ui.Prompt(ui.NONE),ui.Prompt(ui.NONE)]), \
+                patch('atlas_walk.inspect_stop',return_value=ch.point(5111,705)):
+            fine_step(c,self.at,m,d,f)
+            self.at.db['copy']=replace(m,id='copy')
+            fine_step(c,self.at,m,d,f)
+            c.walk.assert_not_called()
+            self.at.db.pop('copy')
+            fine_step(c,self.at,m,d,f)
+            fine_step(c,self.at,m,d,f)
+            c.walk.assert_called_once()
+            c.tap.assert_not_called()
+            self.assertEqual(d['steps'],8)
+            self.assertTrue(d['gold_step'])
+
+    def test_close_obstruction_logs_search_without_marking_chest(self):
+        from atlas_walk import navigate
+        m=self.at.db['BX0101']
+        f=replace(ch.point(m.x+11,m.y),count=20,error=.32)
+        c=Mock()
+        d=dict(mode='walk',target=m.id,steps=0,reroutes=0)
+        with patch.object(ch,'position',return_value=f),patch.object(ch,'travel',side_effect=ch.Blocked('墙')), \
+                patch('atlas_cv.Locator') as loc:
+            loc.return_value.stable.return_value=(f,dict(color='plain'),'翻找')
+            self.assertIn('翻找',navigate(c,self.at,m,d))
+            navigate(c,self.at,m,d)
+            ch.travel.assert_called_once()
+        self.assertFalse(d['collected'])
+        self.assertFalse(d['interacted'])
+        self.assertEqual(d['phase'],'受阻')
+        self.assertNotIn(m.id,st.progress())
+        c.tap.assert_not_called()
