@@ -8,12 +8,12 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.17.0'
-TASKS={'GridCanopy':'gridcanopy','GridCore':'gridcore','GridLift':'gridlift','GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
+VERSION='2.18.0'
+TASKS={'GridGrip':'gridgrip','GridCanopy':'gridcanopy','GridCore':'gridcore','GridLift':'gridlift','GatherRoute':'gatherroute','Gather':'gather','CollectAll':'collect','WallClue':'wall','RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
 READ_ONLY={'ChestProof','HuntProof','GateView','Status','Map','Team','Locate'}
-KEYS={'GridCanopy':{'id'},'GridCore':{'id'},'GridLift':{'id'},'GatherRoute':{'material','count','defend'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
+KEYS={'GridGrip':{'id'},'GridCanopy':{'id'},'GridCore':{'id'},'GridLift':{'id'},'GatherRoute':{'material','count','defend'},'Gather':{'id'},'CollectAll':{'count','safes'},'WallClue':{'id'},'ChestProof':{'id'},'HuntProof':{'ticket'},'Prism':{'id'},'GateView':{'id'},'GateAim':{'id'},'Map':{'x','y','query','kind','zone','layer','limit','hide_done','route'},
       'Team':{'mode','core','levels','team'},'Walk':{'id','via'},'Chest':{'id','via'},'ChestRun':{'count','ids','safes'},'Puzzle':{'id','defend'},'Safe':{'id'},'Liquid':{'id','via'},
       'Train':{'character','max_level','allow_blue'}}
 def check(value,why):
@@ -25,7 +25,7 @@ def prepare(at,name,p):
     check(all(k in allowed for k in p),'不支持的参数')
     for k in ('commit','hide_done','route','defend'):
         if k in p:check(type(p[k]) is bool,k+' 必须为布尔值')
-    if name in ('GridCanopy','GridCore','GridLift'):
+    if name in ('GridGrip','GridCanopy','GridCore','GridLift'):
         import grid_lift
         check(p.get('id')==grid_lift.TARGET,'请选择北教堂区 SP2283')
         point=at.db.get(grid_lift.TARGET)
@@ -122,6 +122,11 @@ def snapshot():
 def process(at,name,p,cancel,control,notify):
     prepare(at,name,p)
     if name=='Status':return snapshot()
+    if name=='GridGrip' and not p.get('commit'):
+        import grid_grip as grip
+        return dict(preview=True,task=name,target=p['id'],action='未发送输入',solved=False,collected=False,
+                    flight_configured=(WORLD/(grip.FILE+'.npz')).is_file(),last_phase=grip.record().get('phase'),
+                    scope='西台伞面飞向核心木板，校准站位并抓取一次。已握持时仅复核。不投掷或开箱')
     if name=='GridCanopy' and not p.get('commit'):
         import grid_canopy as canopy
         return dict(preview=True,task=name,target=p['id'],action='未发送输入',solved=False,collected=False,
@@ -322,6 +327,13 @@ def process(at,name,p,cancel,control,notify):
         if obs.get('ticket')==ticket and obs.get('target')==ident:data['gather']=obs
         data['goal_met']=data['stage']=='结束' and material_trip.complete(obs,ident,ticket)
         if not data['goal_met'] and data['stage']=='结束':data['stage']='目标未达'
+    if name=='GridGrip':
+        import grid_grip as grip
+        d=grip.record()
+        if d.get('ticket')==ticket:data['grip']=d
+        verified=data['stage']=='结束' and grip.complete(d,ticket)
+        data.update(gripped=verified,solved=False,collected=False,goal_met=verified)
+        if not verified and data['stage']=='结束':data['stage']='目标未达'
     if name=='GridCanopy':
         import grid_canopy as canopy
         d=canopy.record()

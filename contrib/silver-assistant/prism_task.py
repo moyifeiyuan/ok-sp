@@ -51,12 +51,15 @@ def controls(page):
 def holding(a,profile):
     if not visible(a,profile):return False
     page=Page(words(a,(1640,903,1919,1070),1.0))
-    if controls(page):return state(a)=='串联中'
+    return hold_controls(a,page) and state(a)=='串联中'
+
+def hold_controls(a,page):
+    if controls(page):return True
     file=st.WORLD/'握持标定.npz'
     if not file.is_file() or not page.find('拉近/推远',region=(1750,942,1850,964),minimum=.68):return False
     with np.load(file,allow_pickle=False) as src:
         if not all(cam.match(a[y:y+31,1801:1848],src[key])>.72 for y,key in [(979,'cast'),(1021,'down')]):return False
-    return state(a)=='串联中'
+    return True
 
 def find_orb(a,ref):
     # Bright glass pattern and the beam to its right are both required.
