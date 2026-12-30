@@ -1,6 +1,6 @@
 """Foreground-free input compatibility test for one Silver Palace daily page."""
 from time import monotonic
-from background import (Background, Stop, packed, identify, reward_key,
+from background import (Background, ReleaseTimeout, Stop, packed, identify, reward_key,
                         gui, api, con, win32process, permission_issue, same_spot,
                         exploring, lit_gift, TIERS, run_daily)
 from vision import cv2
@@ -26,6 +26,8 @@ class Direct(Background):
         try:
             ok,_=gui.SendMessageTimeout(self.hwnd,msg,wp,lp,con.SMTO_BLOCK|con.SMTO_ABORTIFHUNG|0x20,timeout)
         except gui.error as e:
+            if msg==con.WM_KEYUP and release and e.winerror==1460:
+                raise ReleaseTimeout('窗口未确认松键，Windows 错误 1460') from e
             raise Stop(f'窗口未能处理消息，Windows 错误 {e.winerror}。停止测试') from e
         if not ok: raise Stop('游戏窗口响应超时，已停止')
 

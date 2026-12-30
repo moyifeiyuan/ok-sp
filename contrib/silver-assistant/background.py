@@ -1,7 +1,7 @@
 """One experimental, game-only daily reward pass. No foreground fallback."""
 from contextlib import contextmanager
 from bg_capture import Reader
-from client import Stop,gui,con,api,permission_issue,win32process,threading,ROOT
+from client import Stop,gui,con,api,permission_issue,win32process,threading,ROOT,down
 from vision import Page,words,exploring,same_spot,lit_gift,TIERS
 from sequence import guarded
 
@@ -10,11 +10,28 @@ def packed(x,y):
         raise Stop('窗口坐标超出支持范围')
     return (x&65535)|((y&65535)<<16)
 
+class ReleaseTimeout(Stop):
+    """Windows timed out on a synchronous key-up (1460). Delivery is uncertain."""
+
+def _recover_direction(c,owner,vk,bits):
+    # This is cleanup, never a reason to resume movement. All other keys went up first.
+    try:
+        front=gui.GetForegroundWindow()
+        if (not front or front==owner[0] or not all(owner) or (c.hwnd,c.pid)!=owner
+                or not gui.IsWindow(c.hwnd) or gui.IsIconic(c.hwnd)
+                or win32process.GetWindowThreadProcessId(c.hwnd)[1]!=owner[1] or down(vk)):
+            return '现场变化，未补发'
+        c.post(con.WM_KEYUP,vk,bits|(3<<30),True)
+        return '已补发松键，窗口有响应'
+    except Exception:
+        return '补发松键未确认'
+
 @contextmanager
 def held_keys(c,keys,*,interval=0,deadline=None):
     """A synchronous key-down timeout does not prove the game missed it."""
     previous=getattr(c,'key_deadline',None)
     held=[]
+    owner=(getattr(c,'hwnd',None),getattr(c,'pid',None))
     c.key_deadline=deadline if deadline is not None else previous
     try:
         for key in keys:
@@ -30,13 +47,18 @@ def held_keys(c,keys,*,interval=0,deadline=None):
         try:
             for vk,bits in reversed(held):
                 try:c.post(con.WM_KEYUP,vk,bits|(3<<30),True)
-                except Exception as exc:failures.append((vk,exc))
+                except Exception as exc:failures.append((vk,bits,exc))
         finally:
             c.key_deadline=previous
         if failures:
-            details='，'.join(f'VK {vk} {exc}' for vk,exc in failures)
+            details=[]
+            for vk,bits,exc in failures:
+                message=f'VK {vk} {exc}'
+                if isinstance(exc,ReleaseTimeout) and chr(vk) in 'WASD':
+                    message+='。'+_recover_direction(c,owner,vk,bits)
+                details.append(message)
             # A failed release must not trigger a resumable restart.
-            raise Stop('按键复位失败，停止任务。'+details) from failures[0][1]
+            raise Stop('按键复位失败，停止任务。'+'，'.join(details)) from failures[0][2]
 
 class Background(Reader):
     def post(self,msg,wp,lp,release=False):
