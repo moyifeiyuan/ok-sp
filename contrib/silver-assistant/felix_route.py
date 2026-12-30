@@ -64,14 +64,7 @@ def navigate(c,points,where,*,tol=3.25,allow=None):
         else:raise Stop('走廊转角未通过')
     return f
 
-def profile():
-    ref=prism.profile()
-    key=store.WORLD/'走廊钩索.npz'
-    if key.is_file():
-        with np.load(key,allow_pickle=False) as src:t=src['key']
-        ensure(t.shape==(19,15,3) and t.dtype==np.uint8 and t.std()>10,'走廊按键校准不正确')
-        ref['additional_key']=t
-    return ref
+def profile():return prism.with_key(prism.profile())
 
 def hook(a,ref):
     if not exploring(a):return None

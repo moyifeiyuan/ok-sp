@@ -19,6 +19,17 @@ def profile():
             result[k]=t
         return result
 
+def with_key(ref):
+    """Alternate keycap only. Keep the label, corners and OCR checks independent."""
+    file=st.WORLD/'走廊钩索.npz'
+    if not file.is_file():return ref
+    try:
+        with np.load(file,allow_pickle=False) as src:key=src['key']
+    except (OSError,ValueError,KeyError,TypeError) as e:
+        raise Stop('钩索按键标定不可读') from e
+    ensure(key.shape==(19,15,3) and key.dtype==np.uint8 and key.std()>12,'钩索按键标定不正确')
+    return dict(ref,additional_key=key)
+
 def phase(page):
     page.guard()
     if not page.find('校准故障灯具',region=(120,396,205,442),minimum=.62):return ''
@@ -222,12 +233,75 @@ def hook_text(a,x,y):
         except (ValueError,TypeError,OverflowError):return False
     return True
 
+def upper_profile(ref):
+    """Optional local glass crop from an independently verified hook view."""
+    file=st.WORLD/'光釜上层.npz'
+    if not file.is_file():return ref
+    try:
+        with np.load(file,allow_pickle=False) as data:top=data['glass']
+    except (OSError,ValueError,KeyError,TypeError) as e:
+        raise Stop('上层光釜标定不可读') from e
+    ensure(top.shape==(41,41,3) and top.dtype==np.uint8 and top.std()>12,'上层光釜标定异常')
+    return dict(ref,glass=top)
+
+def upper_ray(a,ref,hook):
+    """Look for the incoming ray only. It says nothing about the outgoing ray."""
+    if not hook or 'glass' not in ref:return None
+    x,y=hook
+    if not (950<x<1460 and 90<=y<220 and a.shape[0]>=460 and a.shape[1]>=1650):return None
+    roi=a[y-87:y+15,x+5:x+168]
+    m=cv2.matchTemplate(roi,ref['glass'],cv2.TM_CCOEFF_NORMED)
+    _,v,_,(u,w)=cv2.minMaxLoc(m)
+    if v<.64:return None
+    m[max(0,w-10):w+11,max(0,u-10):u+11]=0
+    if m.max()>.48:return None
+    ox,oy=x+u+25,y+w-67
+    if not (48<=ox-x<=132 and 12<=y-oy<=65):return None
+    # Clouds can hide the middle of the beam. Require a narrow, continuous
+    # streak at the inferred slope with contrast at BOTH ends.
+    dx=np.arange(33,394)
+    for slope in np.arange(.22,.53,.01):
+        ys=oy+np.rint(dx*slope).astype(int)[:,None]+np.arange(-14,15)
+        light=a[ys,(ox-dx)[:,None]].min(axis=2)
+        # The beam pulses. At low intensity require both sides to be darker.
+        peak=np.partition(light[:,10:19],-2,axis=1)[:,-2]
+        border=np.maximum(light[:,:5].mean(axis=1),light[:,-5:].mean(axis=1))
+        thin=(peak>206) & (peak>border+15)
+        if ((peak>232) | thin).sum()<302:continue
+        if thin[:80].sum()>=22 and thin[202:].sum()>=100 and thin.sum()>=143:
+            return ox,oy
+    return None
+
+def above(f):
+    # The path turns north behind the hedge. Its 2-D projection overlaps the street.
+    return (f.distance(ch.point(3481,607))<15
+            or (3470<=f.x<3502 and 575<=f.y<=610)
+            or (3481<=f.x<=3512 and 610<f.y<=638 and abs((f.x-3481)-(f.y-607))<=10))
+
+def check_return(c,f,stage,scene,save):
+    if stage not in ('到达阳台','挑战已重置'):return False
+    if above(f):
+        if scene=='调查前':
+            active(c,scene)
+            g=ch.position(c,walk_only=True)
+            ensure(g.distance(f)<2 and above(g),'复核挑战时位置变化')
+            save('挑战已重置',at=[g.x,g.y])
+            return True
+        raise Stop('仍在阳台附近，未重新寻路或调查')
+    if scene=='串联中':ensure(f.x<3475,'上次登台尚未复核')
+    return False
+
+def aligned(f):
+    return (f.distance(ch.point(3473,632))<4 and
+            f.distance(ch.point(3474,632))<3.2 and abs(cam.error(-23,f.angle))<6)
+
 def ascend(c,ref,save):
     from field_runner import ready
     f=ch.position(c,walk_only=True)
-    ensure(f.distance(ch.point(3473,632))<4,'未到钩索起点')
+    ensure(aligned(f),'未到钩索起点或朝向不符')
     ready(c)
     last=None
+    rays=[]
     for _ in range(2):
         a=c.grab()
         ensure(exploring(a) and state(a)=='串联中','未核实光釜挑战')
@@ -235,23 +309,38 @@ def ascend(c,ref,save):
         ensure(spot and (last is None or math.dist(spot,last)<4),'钩索标记未确认')
         x,y=last=spot
         ensure(hook_text(a,x,y),'未确认钩索文字')
+        rays.append(upper_ray(a,ref,spot))
         q=Page(words(a,(740,312,1525,858),1.35))
         q.guard()
         ensure(not q.any('确认','使用','购买','调查','领取','交谈','拾取','传送','打开','对话'),'检测到其他提示')
         c.hold(.12)
     b=c.grab()
     ensure(exploring(b) and hook_at(b,ref)==spot and same_spot(a,b,(x+34,y+14),33,14),'钩索目标变化')
-    save('登台待核验',at=[f.x,f.y])
+    rays.append(upper_ray(b,ref,spot))
+    incoming=all(rays) and max(math.dist(k,rays[0]) for k in rays)<5
+    if 'glass' in ref:ensure(incoming,'未稳定看到上层光釜的入射光，未登台')
+    proof=dict(incoming=incoming,orb=list(rays[0]) if incoming else None)
+    save('登台待核验',at=[f.x,f.y],**proof)
+    fresh=c.grab()
+    ensure(exploring(fresh) and hook_at(fresh,ref)==spot
+           and same_spot(b,fresh,(x+34,y+14),33,14),'落盘后钩索目标变化，未按键')
+    if incoming:
+        latest=upper_ray(fresh,ref,spot)
+        ensure(latest and math.dist(rays[0],latest)<5,'落盘后光路变化，未按键')
     c.tap('F',.135)
     c.hold(3.7)
     h=ch.position(c,walk_only=True)
     ensure(h.distance(ch.point(3481,607))<6 and state(c.grab())=='串联中','未核实钩索落点')
-    save('到达阳台',at=[h.x,h.y])
-    return h
+    j=ch.position(c,walk_only=True)
+    ensure(j.distance(h)<2 and j.distance(ch.point(3481,607))<6 and j.distance(f)>18
+           and abs(cam.error(j.angle,f.angle))<8,'登台后位置或朝向不稳定')
+    active(c,'串联中')
+    save('到达阳台',at=[j.x,j.y],**proof)
+    return j
 
 POINT='SP2998'
 WAIT={'调查待核验','抓取待核验','放置待核验','登台待核验','握持已核实','搬运中'}
-STAGES=WAIT|{'已放下，未核实光路','串联中','到达阳台','寻路','转向'}
+STAGES=WAIT|{'已放下，未核实光路','串联中','到达阳台','挑战已重置','寻路','转向'}
 
 def validate(m):
     ensure(m is not None and m.id==POINT and m.walkable and m.item=='explore_calibrate'
@@ -284,7 +373,7 @@ def run(c,at,ticket):
     """Verified subtask only. Cannot count a balcony arrival as puzzle completion."""
     m=at.db.get(POINT)
     validate(m)
-    ref=profile()
+    ref=upper_profile(with_key(profile()))
     cam.observer()
     h=history()
     stage=h.get('stage')
@@ -309,8 +398,8 @@ def run(c,at,ticket):
         ensure(f.distance(ch.point(3456,614))<7,'上次调查未能核对')
         save('串联中',at=[f.x,f.y])
         scene='串联中'
-    if stage=='到达阳台' and scene=='串联中':
-        ensure(f.distance(landing)>15 and f.x<3475,'已登台，未重复操作')
+    if check_return(c,f,stage,scene,save):
+        return '挑战已重置，仍在阳台附近。回到地面喷泉后再调查'
     if not scene:
         ensure(f.distance(m)>20,'未核准当前挑战，不在近处盲走')
         save('寻路',at=[f.x,f.y])
@@ -332,10 +421,12 @@ def run(c,at,ticket):
     active(c,'串联中')
     ensure(st.progress().get(POINT) not in ch.FINAL,'目标状态变化')
     save('转向',at=[f.x,f.y])
-    f=cam.turn(c,middle,-23,allowed,tol=4.6)
-    dest=ch.point(3474,632)
-    f=cam.drift(c,f,dest,allowed,tol=2.4)
-    ensure(f.distance(dest)<3.2 and abs(cam.error(-23,f.angle))<6,'未对准钩索')
+    if aligned(f) and hook_at(c.grab(),ref):
+        c.log('已在钩索起点，直接复核目标')
+    else:
+        f=cam.turn(c,middle,-23,allowed,tol=4.6)
+        f=cam.drift(c,f,ch.point(3474,632),allowed,tol=2.4)
+    ensure(aligned(f),'未对准钩索')
     active(c,'串联中')
     ascend(c,ref,save)
     return '已核实从喷泉经钩索到达阳台，光路和宝箱尚未核实'

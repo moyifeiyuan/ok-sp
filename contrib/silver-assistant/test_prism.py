@@ -35,6 +35,22 @@ class Prism(TestCase):
             for bad in ({'id':'SP3555'},{'id':p.POINT,'via':[]},{'id':p.POINT,'commit':1}):
                 with self.assertRaises(ValueError):api.prepare(self.at,'Prism',bad)
             start.assert_not_called()
+
+    def test_second_keycap(self):
+        original={'hook':'same'}
+        self.assertIs(p.with_key(original),original)
+        file=p.st.WORLD/'走廊钩索.npz'
+        for wrong in [np.zeros((19,15,3),np.uint8),np.ones((20,15,3),np.uint8),
+                      np.ones((19,15,3),np.float32)]:
+            np.savez(file,key=wrong)
+            with self.assertRaises(Stop):p.with_key(original)
+        key=np.random.default_rng(112).integers(256,size=(19,15,3),dtype=np.uint8)
+        np.savez(file,key=key)
+        new=p.with_key(original)
+        self.assertTrue(np.array_equal(new['additional_key'],key))
+        self.assertEqual(new['hook'],'same')
+        self.assertNotIn('additional_key',original)
+
     def test_mapping(self):
         for k,v in [('item','chest'),('walkable',False),('x',3456)]:
             with patch.object(self.m,k,v),self.assertRaises(Stop):p.validate(self.m)
@@ -109,3 +125,102 @@ class Prism(TestCase):
             self.assertEqual(p.outcome('t'),'待核验')
         p.record('已放下，未核实光路',ticket='t')
         self.assertEqual(p.outcome('t'),'目标未达')
+
+    def test_upper_link_needs_glass_and_ray(self):
+        a=np.zeros((480,1920,3),np.uint8)
+        spot=(1202,150)
+        self.assertIs(p.upper_profile(self.ref),self.ref)
+        file=p.st.WORLD/'光釜上层.npz'
+        np.savez(file,glass=np.zeros((41,41,3),np.uint8))
+        with self.assertRaises(Stop):p.upper_profile(self.ref)
+        t=np.random.default_rng(23).integers(256,size=(41,41,3),dtype=np.uint8)
+        np.savez(file,glass=t)
+        ref=p.upper_profile(self.ref)
+        a[95:136,1268:1309]=t
+        self.assertIsNone(p.upper_ray(a,ref,spot))
+        p.cv2.line(a,(1260,126),(884,277),(255,255,255),4)
+        self.assertEqual(p.upper_ray(a,ref,spot),(1288,115))
+        p.cv2.line(a,(1260,126),(884,277),(215,215,215),4)
+        self.assertEqual(p.upper_ray(a,ref,spot),(1288,115))
+        self.assertIsNone(p.upper_ray(a,ref,None))
+        self.assertIsNone(p.upper_ray(a,self.ref,spot))
+        self.assertIsNone(p.upper_ray(a,ref,(1202,61)))
+        a[95:136,1320:1361]=t
+        self.assertIsNone(p.upper_ray(a,ref,spot))
+        a[95:136,1320:1361]=0
+        a[:,:1248]=255
+        self.assertIsNone(p.upper_ray(a,ref,spot))
+
+    def test_reset_on_landing_never_moves(self):
+        self.enterContext(patch.object(p,'profile',return_value=self.ref))
+        self.enterContext(patch.object(p.cam,'observer'))
+        self.enterContext(patch.object(p,'exploring',return_value=True))
+        self.enterContext(patch.object(p,'state',return_value='调查前'))
+        approach=self.enterContext(patch.object(p.ch,'approach_puzzle'))
+        drift=self.enterContext(patch.object(p.cam,'drift'))
+        ready=self.enterContext(patch.object(p.cam,'ready'))
+        p.record('到达阳台',ticket='previous')
+        for f in (p.ch.point(3482,605),p.ch.point(3495,583),p.ch.point(3501,629)):
+            with patch.object(p.ch,'position',return_value=f):
+                self.assertIn('重置',p.run(self.c,self.at,'new'))
+            self.assertEqual(p.outcome('new'),'目标未达')
+            self.assertEqual(p.history()['stage'],'挑战已重置')
+            self.assertFalse(p.history()['solved'])
+        for fn in [self.c.tap,self.c.walk,self.c.button,drift,approach,ready]:fn.assert_not_called()
+
+    def test_unknown_or_active_upstairs_stops(self):
+        for scene in ('','串联中'):
+            with self.assertRaises(Stop):p.check_return(self.c,p.ch.point(3478,598),'到达阳台',scene,p.record)
+        self.assertFalse(p.check_return(self.c,self.fix,'挑战已重置','调查前',p.record))
+        self.assertFalse(self.path.exists())
+
+    def test_changed_reset_evidence(self):
+        f=p.ch.point(3482,605)
+        with patch.object(p,'active') as active,patch.object(p.ch,'position',return_value=self.fix),self.assertRaises(Stop):
+            p.check_return(self.c,f,'到达阳台','调查前',p.record)
+        active.assert_called_once_with(self.c,'调查前')
+        self.assertFalse(self.path.exists())
+
+    def approach(self):
+        f=NS(x=3475.17,y=630.57,angle=-26.0)
+        f.distance=lambda q: p.math.hypot(f.x-q.x,f.y-q.y)
+        g=NS(x=3481.73,y=606.68,angle=-26.0)
+        g.distance=lambda q: p.math.hypot(g.x-q.x,g.y-q.y)
+        self.enterContext(patch.object(p,'profile',return_value=dict(glass=1)))
+        self.enterContext(patch.object(p.cam,'observer'))
+        self.enterContext(patch.object(p,'exploring',return_value=True))
+        self.enterContext(patch.object(p,'state',return_value='串联中'))
+        self.enterContext(patch.object(p,'hook_at',return_value=(1202,150)))
+        self.enterContext(patch.object(p,'hook_text',return_value=True))
+        self.enterContext(patch.object(p,'words',return_value=[]))
+        self.enterContext(patch.object(p,'same_spot',return_value=True))
+        self.enterContext(patch('field_runner.ready',return_value=False))
+        self.enterContext(patch.object(p.ch,'position',side_effect=[f,f,g,g]))
+        p.record('转向',ticket='old')
+        return self.enterContext(patch.object(p.cam,'turn'))
+
+    def test_resume_without_another_turn(self):
+        turn=self.approach()
+        with patch.object(p,'upper_ray',return_value=(1288,115)) as ray:
+            p.run(self.c,self.at,'new')
+        self.assertEqual(ray.call_count,4)
+        turn.assert_not_called()
+        self.c.tap.assert_called_once_with('F',.135)
+        self.assertEqual(p.history()['orb'],[1288,115])
+        self.assertTrue(p.history()['incoming'])
+        self.assertFalse(p.history()['solved'])
+        self.assertEqual(p.outcome('new'),'结束')
+
+    def test_missing_final_ray_stops_before_input(self):
+        self.approach()
+        with patch.object(p,'upper_ray',side_effect=[(1288,115),(1288,115),None]),self.assertRaises(Stop):
+            p.run(self.c,self.at,'new')
+        self.c.tap.assert_not_called()
+        self.assertEqual(p.history()['stage'],'转向')
+
+    def test_after_recording_do_not_press_if_beam_vanishes(self):
+        self.approach()
+        with patch.object(p,'upper_ray',side_effect=[(1288,115)]*3+[None]),self.assertRaises(Stop):
+            p.run(self.c,self.at,'new')
+        self.c.tap.assert_not_called()
+        self.assertEqual(p.outcome('new'),'待核验')

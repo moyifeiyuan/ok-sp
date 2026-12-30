@@ -1,4 +1,4 @@
-白银之城 2.8.7   /   本机接口
+白银之城 2.8.8   /   本机接口
 
 本程序提供 Python、命令行和本机 HTTP 三种调用方式。它沿用了本机 MAA 的添加任务、启动、查询和停止流程。任务类型、参数和结果为本项目专用，不能直接加载 MaaCore.dll 或导入方舟关卡。
 参考 https://docs.maa.plus/zh-cn/protocol/
@@ -153,3 +153,14 @@ river.ticket 是整轮的原始编号，river.launch 是本次启动编号。可
 '{"id":"BX0101"}' | python -X utf8 api_cli.py run ChestProof --params -
 
 id 使用当前地图的地面普通箱编号，不接受 commit。仅核对本机巡查待核验任务或已写入原任务编号的开箱记录。缺少对应裁图、数量互相矛盾、同批次少于两帧印证、最后仍有开箱提示或与原记录冲突时返回 pending_review。frames 为裁图数量，quantity_frames 为识别到数量的帧数，linked 表示匹配到对应存档。只有完整复核通过才返回 reward。recorded 表示此前已有开箱记录。此命令不会启动游戏、发送操作、补记奖励或解除待核验状态。没有原任务编号的历史记录可能无法关联。
+
+喷泉光釜
+
+预演命令
+'{"id":"SP2998"}' | python -X utf8 api_cli.py run Prism --params -
+
+从地面调查点启动，或转向中断后续跑
+'{"id":"SP2998","commit":true}' | python -X utf8 api_cli.py run Prism --params - --control
+
+预演的 resume 为上一次光釜记录。incoming_required 表示本机是否有光釜上层.npz。该文件的 glass 为 41 × 41 × 3 的 uint8 BGR 上层光球中心裁图。有此标定时，必须在核实的钩索旁连续看见光球和入射光。没有此标定时仍按原有钩索条件登台，不报告已确认入射光。依赖本机地图、跑图角色、观察姿态和光釜标定，可选用走廊钩索标定的第二种 F 键外观。
+执行结果的 goal_met 只表示本次任务已核验登台。prism.incoming 只对应登台前的入射光，prism.orb 为当时的归一化屏幕像素坐标。solved 保持 false。挑战已重置时返回 incomplete 并停止在阳台附近，不在楼上调查。登台待核验时不会再次按 F。

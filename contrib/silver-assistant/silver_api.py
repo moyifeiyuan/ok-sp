@@ -8,7 +8,7 @@ from client import Stop
 from atlas_actions import path_for,can_hold
 import win32event
 
-VERSION='2.8.7'
+VERSION='2.8.8'
 TASKS={'RiverHunt':'river','Recover':'recover','ChestProof':None,'HuntProof':None,'Prism':'prism','GateView':'gateview','GateAim':'gateaim','Status':None,'Map':None,'Team':None,'Locate':'locate','Inspect':'inspect','Hunt':'hunt','WolfSource':'wolves','Walk':'walk',
        'Chest':'chest','ChestRun':'chests','Puzzle':'puzzle','Safe':'safe','Liquid':'liquid','SelectBook':'book','Daily':'daily','Claim':'claim','Fight':'fight','Train':'train'}
 UNFINISHED={'待核验':'pending_review','目标未达':'incomplete'}
@@ -186,7 +186,8 @@ def process(at,name,p,cancel,control,notify):
             return data
     if name=='Prism' and p.get('commit') is not True:
         return dict(preview=True,task=name,action='未发送输入',target='SP2998',solved=False,
-                    steps=['抵达地面喷泉','调查','转向并对准钩索','核验登台'],scope='仅登台，不投掷或开箱')
+                    steps=['抵达地面喷泉','调查','转向并对准钩索','核验登台'],scope='仅登台，不投掷或开箱',
+                    incoming_required=(WORLD/'光釜上层.npz').is_file(),resume=get_json(WORLD/'光釜进度.json'))
     if name=='Hunt' and p.get('commit') is not True:
         return dict(preview=True,task=name,action='未发送输入',target='喷泉附近狼人',max_encounters=1,
             steps=['沿街寻路','探查狼人','确认战斗','核实铁血爪牙'])
