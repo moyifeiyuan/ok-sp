@@ -28,6 +28,18 @@ def lift_key(a,ref):
     return x+352,y+295
 
 
+def objective(a):
+    # Re-read a missed title or a weak meter label on the same frame.
+    first=Page(words(a,(8,372,553,589),1.55))
+    value=ch.grid_distance(first)
+    if value is not None:return value
+    prior=[w.s for w in first.items if 82<=w.x<=175 and 506<=w.y<=537]
+    if len(prior)>1:return
+    second=Page(words(a,(8,372,553,589),1.8))
+    value=ch.grid_distance(second)
+    if value is not None and (not prior or prior==[f'{value}m']):return value
+
+
 def read(a,ref,scale):
     if not exploring(a) or ch.grid_departure(a):return
     key=lift_key(a,ref)
@@ -36,7 +48,7 @@ def read(a,ref,scale):
     p=Page(words(a,(x+13,y-32,x+132,y+34),scale))
     p.guard()
     if len(p.items)!=1 or not p.find('升跃装置',region=(x+44,y-7,x+62,y+7),minimum=.7):return
-    meters=ch.grid_distance(Page(words(a,(8,372,553,589),1.55)))
+    meters=objective(a)
     if meters is None or not 7<=meters<=16:return
     return (x,y),meters
 

@@ -71,7 +71,17 @@ class CompatCheck(TabCheck):
         self.hold(.18)
         state=capture_state(self)
         self.log('已核实前台、键盘焦点及桌面指针位置未变')
-        if state[0]:raise Stop('游戏还在捕获鼠标，未继续')
+        if state[0]:
+            # Only after this interval started with NO capture and sent its
+            # normal inactive notification. Never repeat the scene action.
+            self.guard_pointer()
+            if (same_game(self) and gui.GetForegroundWindow()==self.front
+                    and capture_state(self)[0]):
+                self.notify_menu(False)
+                self.hold(.18)
+                self.guard_pointer()
+            if capture_state(self)[0]:raise Stop('游戏还在捕获鼠标，未继续')
+            raise Stop('已解除游戏残留鼠标捕获，停止本次操作')
     @contextmanager
     def _tab_app(self):
         # Tab checks and observation strafing pair application-state notifications.
