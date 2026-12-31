@@ -2,7 +2,7 @@
 import os,sys,json,time,threading,queue,traceback
 from pathlib import Path
 from atlas_job import launch,STATE,CANCEL,Instance
-from atlas_store import ROOT,WORLD,DATA,Atlas,progress,mark,import_done,export_done,write_json,SIMPLE,PUZZLES,CHESTS
+from atlas_store import ROOT,WORLD,DATA,Atlas,progress,mark,import_done,export_done,write_json,SIMPLE,PUZZLES,CHESTS,EXTRAS,included
 from party_plan import MODES,BOOK,roster,explain,validate,manual
 import tkinter as tk
 from tkinter import ttk,messagebox,filedialog
@@ -56,7 +56,8 @@ def display(w,lines):
 class App:
     def __init__(self,r):
         self.r=r
-        r.title('白银之城助手 2.3   /   任务中心')
+        from silver_api import VERSION
+        r.title(f'白银之城助手 {VERSION}   /   任务中心')
         r.geometry(f'{min(r.winfo_screenwidth()-42,1260)}x{min(r.winfo_screenheight()-100,867)}')
         r.minsize(1100,700)
         r.configure(bg=BG)
@@ -88,7 +89,7 @@ class App:
         self.drag=None
         self.hits=[]
         self.levels=roster()
-        self.status=tk.StringVar(value='离线浏览   ·   后台任务要求游戏展开且被遮挡。执行中请保持鼠标和焦点不动，按 F9 停止。')
+        self.status=tk.StringVar(value='离线浏览   ·   后台任务请保持游戏展开，用最大化窗口遮住游戏。可正常用鼠标，按 F9 停止。')
         self.stats=tk.StringVar()
         head=tk.Frame(r,bg=INK,padx=20,pady=11)
         head.pack(fill='x')
@@ -115,9 +116,10 @@ class App:
     def map_tab(self,page):
         line=row(page)
         self.keys=list(self.at.layers)
-        self.layer=choice(line,[v[0] for v in self.at.layers.values()],20,self.new_layer)
+        self.layer=choice(line,[v[0] for v in self.at.layers.values()],17,self.new_layer)
         self.zone=choice(line,['全部']+sorted({m.zone for m in self.at.db.values()}),9,self.reload)
-        self.kind=choice(line,['全部','宝箱','普通箱','解谜','密码','图钉','其他']+sorted({self.at.types[k] for k in PUZZLES|CHESTS}),15,self.reload)
+        import material_map
+        self.kind=choice(line,['全部','收集',*material_map.KINDS,'宝箱','普通箱','解谜','密码','图钉','其他',*EXTRAS.values()]+sorted({self.at.types[k] for k in PUZZLES|CHESTS}),13,self.reload)
         self.kind.current(0)
         self.query=ttk.Entry(line,width=11)
         self.query.pack(side='left',padx=3)
@@ -142,16 +144,43 @@ class App:
         button(bottom,'清除此标记',lambda:self.setmark(''))
         button(bottom,'导出',lambda:self.transfer(False),side='right')
         button(bottom,'导入',lambda:self.transfer(True),side='right')
+        self.gatherbar=ttk.Frame(page)
+        label(self.gatherbar,'突破材料 · 默认遇敌停，拾取后核账',foreground=TEAL)
+        button(self.gatherbar,'走访所选点',lambda:self.run('gather'))
+        button(self.gatherbar,'同类巡采 3 处',lambda:self.run('gatherroute'))
+        self.gather_travel=tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.gatherbar,text='跨区去公园巡采（试走）',variable=self.gather_travel).pack(side='left',padx=5)
+        self.gather_defend=tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.gatherbar,text='巡采时防卫一次（限街道三敌）',variable=self.gather_defend).pack(side='left',padx=5)
+        self.scoutbar=ttk.Frame(page)
+        label(self.scoutbar,'电网 · 需已在核心附近并看到任务距离，观察后停止。',foreground=TEAL)
+        button(self.scoutbar,'自动寻找核心观察点',lambda:self.run('gridscout'))
+        self.hookbar=ttk.Frame(page)
+        label(self.hookbar,'SP2306 · 跨区试走，挂钩最多一次。试抓会按住左键，持物后停止。',foreground=TEAL)
+        button(self.hookbar,'跨区挂钩找核心',lambda:self.run('gridhook'))
+        button(self.hookbar,'跨区挂钩并试抓',lambda:self.run('gridpickup'))
+        self.corebar=ttk.Frame(page)
+        label(self.corebar,'SP2283   ·   分段验证，抓取后停下。',foreground=TEAL)
+        button(self.corebar,'定位脚手架方块',lambda:self.run('gridcore'))
+        button(self.corebar,'从上层走到西侧伞面',lambda:self.run('gridcanopy'))
+        button(self.corebar,'从伞面飞到木板抓取核心',lambda:self.run('gridgrip'))
+        self.wallbar=ttk.Frame(page)
+        label(self.wallbar,'SP2471   ·   寻路并核对粉笔数字，回到箱前停下。',foreground=TEAL)
+        button(self.wallbar,'核实墙面线索',lambda:self.run('wall'))
+        self.gatebar=ttk.Frame(page)
+        label(self.gatebar,'SP3555   ·   仅查门栏与位置，未核实通行。',foreground=TEAL)
+        button(self.gatebar,'核对电门视角',lambda:self.run('gateview'))
         self.detail=tk.StringVar()
-        tk.Label(page,textvariable=self.detail,bg='white',fg=INK,anchor='w',justify='left',height=3,padx=12,pady=6,
-                 wraplength=1030).pack(side='bottom',fill='x',pady=4)
+        self.detailbar=tk.Label(page,textvariable=self.detail,bg='white',fg=INK,anchor='w',justify='left',height=3,padx=12,pady=6,
+                 wraplength=1030)
+        self.detailbar.pack(side='bottom',fill='x',pady=4)
         side=ttk.Frame(page,width=438)
         side.pack(side='right',fill='y',padx=(10,0))
         self.count=tk.StringVar()
         ttk.Label(side,textvariable=self.count,foreground=MUTED).pack(anchor='w',pady=(2,8))
         fields=('编号','名称','片区','距离','状态')
         self.tree=ttk.Treeview(side,columns=fields,show='headings',selectmode='browse',height=7)
-        for f,w in zip(fields,(74,122,90,53,75)):
+        for f,w in zip(fields,(101,115,82,51,65)):
             self.tree.heading(f,text=f)
             self.tree.column(f,width=w,stretch=False,anchor='center')
         bar=ttk.Scrollbar(side,command=self.tree.yview)
@@ -162,12 +191,13 @@ class App:
         self.tree.bind('<Double-Button-1>',lambda e:self.center())
         meta=row(page)
         self.loc=tk.StringVar()
-        label(meta,textvariable=self.loc,foreground=TEAL)
+        label(meta,textvariable=self.loc,foreground=TEAL,width=24)
         button(meta,'点位指引',self.guide,side='right')
+        button(meta,'试解锁箱',lambda:self.run('safe'),side='right')
         button(meta,'机关寻路',lambda:self.run('puzzle'),side='right')
         button(meta,'全图',self.fit,side='right')
         button(meta,'导入点位',self.import_points,side='right')
-        button(meta,'回到上次位置',self.home,side='right')
+        button(meta,'回中',self.home,side='right')
         ttk.Label(page,text='单击空白处选目标，右键加途经点。黄色为宝箱，蓝色为解谜。滚轮缩放，拖动平移。',foreground=MUTED).pack(side='bottom',pady=3)
         self.cv=tk.Canvas(page,bg='#243444',highlightthickness=0,width=440,height=250,cursor='crosshair')
         self.cv.pack(fill='both',expand=True)
@@ -210,7 +240,9 @@ class App:
         for k in ('宝箱','解谜'):
             ids={p.id for p in self.at.db.values() if p.kind==k}
             totals.append(f'{k}  {len(ids&counted)} / {len(ids)}')
-        self.stats.set('     •     '.join(totals)+'     •     本机存档')
+        ids={m.id for m in self.at.db.values() if included(m)}
+        totals.append(f'收集  {len(ids&counted)} / {len(ids)}')
+        self.stats.set('     •     '.join(totals))
         self.loc.set(time.strftime('%m-%d %H:%M',time.localtime(self.fix['at']))+f'   地面 {x:.0f}, {y:.0f}' if self.fix and layer=='surface' else '查图模式')
         self.tree.delete(*self.tree.get_children())
         for m in self.rows:
@@ -227,7 +259,8 @@ class App:
     def pick(self,e=None):
         values=self.tree.selection()
         if not values:return
-        m=self.at.db[values[0]]
+        m=next((row for row in self.rows if row.id==values[0]),None)
+        if m is None:return
         if m!=self.selected:
             self.path=[]
             self.selected=m
@@ -236,11 +269,36 @@ class App:
         self.redraw()
     def describe(self):
         m=self.selected
+        if m and m.item=='material' and not m.uncertain:
+            self.gatherbar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.gatherbar.pack_forget()
+        from gate_route import describe as gate_details
+        if m and m.id=='SP3555' and gate_details(m):
+            self.gatebar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.gatebar.pack_forget()
+        scout_ready=False
+        if m and m.item=='explore_grid' and m.walkable:
+            import grid_scout,grid_vantage
+            layout=grid_scout.layout(m)
+            scout_ready=layout and (layout.get('scout') or grid_vantage.area(layout))
+        if scout_ready:self.scoutbar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.scoutbar.pack_forget()
+        if scout_ready and m.id=='SP2306':self.hookbar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.hookbar.pack_forget()
+        if m and m.id=='SP2283' and m.item=='explore_grid' and m.walkable:
+            self.corebar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.corebar.pack_forget()
+        if m and m.id=='SP2471' and m.item=='chest_safe':
+            self.wallbar.pack(side='bottom',fill='x',before=self.detailbar)
+        else:self.wallbar.pack_forget()
         if not m:
             self.detail.set('没有符合条件的点位，试试重置筛选或更换楼层。')
             return
         near=[p for p in self.at.around(m.x,m.y,'解谜',layer=m.floor) if p.id!=m.id and p.dist(m.x,m.y)<54]
         meta=f'{m.id}   {m.zone} · {m.name}     ({m.x:.0f}, {m.y:.0f})   '+(f'路线 {m.pin} 第 {m.seq} 站   ' if m.pin else '')+(f'高度 {m.z}   ' if m.z is not None else '')
+        if m.item=='material':
+            self.detail.set(meta+'\n'+m.note)
+            return
         meta+=f'途经 {len(self.path)} 点   '+(self.done.get(m.id,'未记录') if m.walkable else '仅供查图')
         if m.code:meta+='    密码 '+m.code
         hint=m.note.replace('\n',' ') or {'explore_doorlock':'用液银把电激核心放到底座上，接通电路后检查门是否打开。',
@@ -251,6 +309,8 @@ class App:
         if is_puzzle(m):
             guide=details(self.at,m,self.done)
             hint=(m.note.replace('\n',' ') or guide['guide'])+'   ·   '+guide['method']+'，不自动完成'
+            if m.item=='chest_safe' and m.code:
+                hint=guide['guide']+'   ·   试解锁箱为实验功能，须在现场识别转盘和奖励。'
         if m.item in SIMPLE and m.walkable:
             h=terrain(self.at,m)
             if h['adjacent_gates']:hint='邻近电门或电网 '+ '、'.join(h['adjacent_gates'])+'，关联未确认。'+hint
@@ -297,7 +357,7 @@ class App:
             u,v=xy(m.x,m.y)
             if not (-10<u<w+10 and -10<v<h+10):continue
             self.hits.append((u,v,m.id))
-            col={'宝箱':GOLD,'解谜':SKY,'图钉':'#FF9DD1'}.get(m.kind,'#C7CCD6')
+            col={'采集物':'#57D6A4','宝箱':GOLD,'解谜':SKY,'图钉':'#FF9DD1'}.get(m.kind,'#C7CCD6')
             if self.done.get(m.id)=='已确认':col='#73927B'
             r=5 if z>.35 else 3
             cv.create_oval(u-r,v-r,u+r,v+r,fill=col,outline=INK,width=1)
@@ -404,6 +464,8 @@ class App:
             self.status.set(f'已保存 {m.id} 的 {len(self.path)} 个途经点')
     def setmark(self,value):
         if not self.busy and self.selected:
+            if self.selected.item=='material':raise Stop('采集物会刷新，不写入永久完成标记')
+            if progress().get(self.selected.id) in ('待核验','操作待定'):raise Stop('仍有未核实的交互，保留原记录')
             mark(self.selected.id,value)
             self.reload()
     def transfer(self,load):
@@ -445,7 +507,7 @@ class App:
             var=tk.StringVar(value=str(self.levels.get(name,0)))
             self.boxes[name]=var
             ttk.Entry(left,width=4,textvariable=var).grid(row=i%10,column=col+2,padx=(0,18))
-        ttk.Label(left,text='请先填写当前角色等级，未拥有的角色保持 0。\n每次修改后点「应用等级并保存」。',foreground=MUTED
+        ttk.Label(left,text='初始等级来自本机编队页，部分名字按头像判断，请核对。\n每次修改后点「应用等级并保存」。',foreground=MUTED
             ).grid(row=10,columnspan=6,sticky='w',pady=16)
         self.advice=textpane(page)
     def save_levels(self):
@@ -570,8 +632,27 @@ class App:
             self.status.set('已读取 '+m.id+' 的实景参考')
             self.image_dialog(m.id+'   '+m.name,pic)
         self.async_do(lambda:reference(m),show)
+    def collection_view(self):
+        import collection
+        raw=self.chestcount.get()
+        plan=collection.snapshot(self.at,int(raw) if raw.isdigit() and 1<=int(raw)<=293 else 3,self.safes.get(),streets=self.collect_travel.get() or self.grid_collect.get(),grids=self.grid_collect.get())
+        self.tabs.select(1)
+        self.reset()
+        self.kind.set('收集')
+        if 'surface' in self.keys and self.layer_id()!='surface':
+            self.layer.current(self.keys.index('surface'))
+            self.new_layer()
+        else:self.reload()
+        pending=plan['blocked_reason'] or '按清单自动选择下一批'
+        if plan.get('isolation') and plan['can_start']:
+            pending='保留'+'、'.join(plan['deferred_zones'])+'待核验记录，只巡查其他区基础箱'
+        pending+=f"。另有 {plan['materials']['breakthrough']} 个突破材料点"
+        self.status.set(f"全图已标记 {plan['completed']} / {plan['tracked']}，其中有奖励记录 {plan['reward_confirmed']}，"+pending)
+
     def run(self,op):
         if self.busy:return
+        hooked=op=='gridhook'
+        if hooked:op='gridscout'
         target=op in ('walk','chest','liquid')
         if target:
             if not self.selected or not self.selected.walkable:raise Stop('请选可接近的地面点位')
@@ -579,21 +660,75 @@ class App:
             if op=='liquid' and not can_hold(self.selected):raise Stop('仅用于地面普通箱、电门、电网、墙壁游戏和失控电胞')
             if op=='chest' and self.selected.item not in SIMPLE:raise Stop('选基础、精工或珍藏宝箱后再试')
             if progress().get(self.selected.id) in ('操作待定','待核验','已确认'):raise Stop('请先检查进度，不会重复执行')
-        if op=='puzzle':
+        if op in ('gateview','gateaim'):
+            from gate_view import validate as validate_gate,local_image
+            if not self.selected:raise Stop('请选择 SP3555')
+            validate_gate(self.selected)
+            if op=='gateaim':local_image()
+            if op=='gateaim' and progress().get(self.selected.id) in ('操作待定','待核验','已确认'):
+                raise Stop('已处理或需要核验')
+        if op in ('gridgrip','gridcanopy','gridcore','wall','safe','puzzle'):
             from atlas_guide import is_puzzle
             m=self.selected
             if not m or not is_puzzle(m) or not m.walkable:raise Stop('请选择已核实的地面机关或游戏锁箱')
             if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('已处理或需要核实')
+            if op in ('gridcore','gridcanopy','gridgrip'):
+                from grid_lift import permitted
+                permitted(m)
+            if op=='wall':
+                from wall_clue import validate as validate_wall
+                validate_wall(m)
+            if op=='safe':
+                from safe_task import validate as validate_safe,pending_reason
+                validate_safe(m)
+                reason=pending_reason()
+                if reason:raise Stop(reason)
             if self.path:raise Stop('机关寻路自动选择路径。自定义途经点请用「走到附近」')
+        if op=='gridpickup':
+            import grid_pickup
+            if self.path:raise Stop('高台试抓请清空手动途经点')
+            grid_pickup.prepare(self.at,self.selected)
+        if op=='gridscout':
+            import grid_scout
+            if not self.selected or self.path:raise Stop('选择电网，先清空手动途经点')
+            if hooked:
+                import grid_hook
+                grid_hook.prepare(self.at,self.selected)
+            else:grid_scout.walking(self.at,self.selected)
         if op=='book' and not (ROOT/'ordinary.npz').is_file():raise Stop('请先标定普通经验材料')
-        self.status.set('准备后台任务…  请保持鼠标不动')
+        self.status.set('准备后台任务…  请用其他窗口遮住游戏，可正常用鼠标')
         self.r.update_idletasks()
-        if op=='chests':
+        if op in ('gather','gatherroute'):
+            from material_trip import target as selected_material
+            if not self.selected:raise Stop('请在地图筛选突破材料后选点')
+            selected_material(self.at,self.selected.id)
+            if op=='gatherroute':
+                args=[self.selected.name,3]+([True] if self.gather_defend.get() else [])
+                if self.gather_travel.get():
+                    from material_route import park_options
+                    if not park_options(self.at,self.selected.name,set()):raise Stop('公园路线没有这种材料，请关闭跨区或选择金枝槲寄生')
+                    args.append({'travel':True})
+                self.job=launch(op,'',args)
+            else:self.job=launch(op,self.selected.id,[])
+        elif op=='river':
+            self.job=launch(op,'',[{'travel':True}] if self.river_travel.get() else [])
+        elif op in ('chests','collect'):
             if not any(p.item in SIMPLE and p.walkable for p in self.at.db.values()):raise Stop('当前地图没有可巡查的宝箱点位，未发送输入')
             n=self.chestcount.get()
             if not n.isdigit() or not 1<=int(n)<=293:raise Stop('开箱数量上限为 1 到 293')
-            self.job=launch(op,'',[int(n),[]])
-        elif op=='puzzle':self.job=launch(op,self.selected.id,[])
+            if op=='collect':
+                import collection
+                grids=self.grid_collect.get()
+                travel=self.collect_travel.get() or grids
+                if travel and self.safes.get():raise Stop('跨区收集普通箱时请关闭四位锁箱')
+                info=collection.snapshot(self.at,int(n),self.safes.get(),streets=travel,grids=grids)
+                if not info['can_start']:raise Stop(info['blocked_reason'])
+                flags={'travel':True} if travel else {}
+                if grids:flags['grids']=True
+                self.job=launch(op,'',collection.launch_args(info)+([flags] if flags else []))
+            else:self.job=launch(op,'',[int(n),[],self.safes.get()])
+        elif hooked:self.job=launch(op,self.selected.id,[dict(grid_hook.FLAGS)])
+        elif op in ('gridpickup','gridscout','gridgrip','gridcanopy','gridcore','wall','puzzle','safe','gateview','gateaim'):self.job=launch(op,self.selected.id,[])
         elif op=='train':
             if not self.goal.get().isdigit() or not 1<=int(self.goal.get())<=99 or self.who.get() not in self.levels:
                 raise Stop('请指定已拥有角色及目标等级')

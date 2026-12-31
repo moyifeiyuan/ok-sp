@@ -141,6 +141,48 @@ def load_points(meta):
     return points
 
 
+CLUE_HASH='7646f91cb6281952463666d488082ef7210703eea9d195cd0dfe31c3baa80d1c'
+
+ACCESS_HASH='959079f3165b85b7db7858dd577d839bbbc0e643f8dd33e438d753e103c0021f'
+OLD_ACCESS_HASH='a2ad4c0a4a97d1cc0140d7cc3f04b976e5a1d966f803a4c51814fd459c861c02'
+ACCESS_LABELS={'roof':'屋顶','interior':'室内或窗口','upper':'高处或阳台','steps':'楼梯附近','trigger':'需要先触发机关','locked':'有锁或关联锁箱','guarded':'需要先击败守卫'}
+def _access(raw):
+    table={}
+    for row in csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))):
+        if row['layer']!='surface' or row['status']!='verified' or int(row['type_id']) not in APPROACH:continue
+        hint=row.get('hint','').lower()
+        if 'roof' in hint:kind='roof'
+        elif 'window' in hint or 'inside of the house' in hint:kind='interior'
+        elif re.search('balcony|climb tower|above smaller tower|top (of the )?tower|middle of tower|ascent device|grapple point|upstairs|porch above|zipline',hint):kind='upper'
+        elif 'stairs' in hint:kind='steps'
+        elif 'only appears after' in hint:kind='trigger'
+        elif re.search(r'\b(kill|defeat)\b|fight some enemies',hint):kind='guarded'
+        elif row['type_id']!='5' and re.search(r'\b(safe|lockpick|code|[0-9]{4})\b',hint):kind='locked'
+        else:continue
+        table['SP'+row['id']]=kind
+    return _encode(table)
+
+def load_access():
+    path=maps.BASE/'sp_points'/'access.json'
+    if not path.exists():return {}
+    data=path.read_bytes() if path.stat().st_size<=16384 else b''
+    digest=hashlib.sha256(data).hexdigest()
+    _check(digest in (ACCESS_HASH,OLD_ACCESS_HASH),'点位索引校验不通过')
+    return json.loads(data)
+
+def _clues(raw):
+    table={}
+    for row in csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))):
+        if row['layer']!='surface' or row['status']!='verified' or row['type_id']!='5':continue
+        values=re.findall(r'(?<![0-9])[0-9]{4}(?![0-9])',row.get('hint',''))
+        if len(values)==1:table['SP'+row['id']]=values[0]
+    return _encode(table)
+
+def load_clues():
+    path=maps.BASE/'sp_points'/'safe_hints.json'
+    if not path.exists():return {}
+    return json.loads(_read(path,4096,CLUE_HASH))
+
 def import_points(csv_path):
     """Check both source files and all landmarks before publishing a new local cache."""
     source = Path(csv_path).absolute()
@@ -164,7 +206,20 @@ def import_points(csv_path):
             (stage / 'provenance.json').write_bytes(_provenance(meta))
             _map(meta)
             stage.rename(dest)
-    return load_points(meta)
+    rows=load_points(meta)
+    if 'hint' in next(csv.reader(io.StringIO(raw.decode('utf-8-sig')))):
+        for name,payload,digest in (('safe_hints.json',_clues(raw),CLUE_HASH),('access.json',_access(raw),ACCESS_HASH)):
+            _check(hashlib.sha256(payload).hexdigest()==digest,'游戏线索索引不匹配')
+            upgrade=(name=='access.json' and (dest/name).is_file() and (dest/name).stat().st_size<=16384 and
+                     hashlib.sha256((dest/name).read_bytes()).hexdigest()==OLD_ACCESS_HASH)
+            if upgrade or not (dest/name).exists():
+                with tempfile.TemporaryDirectory(dir=maps.BASE) as tmp:
+                    file=Path(tmp)/name
+                    file.write_bytes(payload)
+                    if upgrade:file.replace(dest/name)
+                    else:file.rename(dest/name)
+            _read(dest/name,16384,digest)
+    return rows
 
 
 if __name__ == '__main__':

@@ -6,7 +6,7 @@ from bg_probe import identify,menu,POPUPS
 from background import Background,packed
 from daily_survey import Survey,checked
 from sequence import guarded
-from vision import Page,words,exploring
+from vision import Page,words,exploring,same_spot
 
 DAILY='城中漫游'
 TRAIN='历练'
@@ -58,7 +58,12 @@ def labels(a,p,expected):
     if not head or marker(a)!=expected:raise Stop('页面标题与页签高亮未能互相印证')
     for name,(x,y) in TARGET.items():
         if not any(name in w.s and abs(w.x-x)<=48 and abs(w.y-y)<=16 and w.score>=.54 for w in p.items):
-            raise Stop('页签文字不完整，未点击')
+            # On scaled clients, the tab icon can merge into the text. Only
+            # accept a unique, exact label on the text side of that same tab.
+            area=(x-8,y-59,x+95,y+68)
+            matches=[w for w in words(a,area,2.5) if w.s==name and w.score>=.60
+                     and abs(w.x-x)<=48 and abs(w.y-y)<=16]
+            if len(matches)!=1:raise Stop('页签文字不完整，未点击')
     if not p.find('希尔伯特旅馆',region=(830,209,1080,270),minimum=.6):
         raise Stop('未核实第三个页签的位置')
     return True
@@ -79,6 +84,21 @@ def different(a,b):
 def steady(a,b,expected):
     if marker(b)!=expected or different(a,b)>1800 or change(a,b)>7000:
         raise Stop('页签或内容发生变化，停止操作')
+
+def steady_hover(a,b,source,dest):
+    # A decorated client can light the destination on hover. Accept only
+    # a local brightening of that same label, never a change of selection.
+    if different(a,b)<=1800:return steady(a,b,source)
+    if (source,dest) not in ((DAILY,TRAIN),(TRAIN,DAILY)):
+        raise Stop('页签目标不明')
+    x,y=TARGET[dest]
+    if (marker(a)!=source or marker(b)!=source or change(a,b)>7000
+            or brightness(b,dest)<=brightness(a,dest)
+            or not same_spot(a,b,(x+18,y),59,14)):
+        raise Stop('悬停时页签或正文发生变化')
+    diff=cv2.absdiff(a[208:271,260:758],b[208:271,260:758]).max(axis=2)>28
+    diff[217-208:264-208,max(0,x-132-260):x+132-260]=False
+    if diff.sum()>1800:raise Stop('悬停时其他页签已变化')
 
 class TabCheck(Survey):
     def point(self,xy):

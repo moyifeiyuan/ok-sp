@@ -106,7 +106,7 @@ def counts(a):
             for k in (0,2,4):
                 f=cv2.copyMakeBorder(view,k,k,k+2,k+2,cv2.BORDER_REPLICATE)
                 imgs.append(cv2.resize(f,None,fx=3,fy=3))
-        hits=vision.engine.text_recognizer(imgs)[0]
+        hits=vision.recognize_lines(imgs)[0]
         ns=[fraction(t,need) for t,conf in hits if conf>.59 and fraction(t,need)!=None]
         ensure(len(ns)>=2 and len(set(ns))==1,'第 %d 种材料余量不清楚'%(len(out)+1))
         ensure((ns[0]<need)==(deficit.sum()>22),'数量与缺料提示不一致')
