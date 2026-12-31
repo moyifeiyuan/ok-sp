@@ -237,11 +237,8 @@ class DailyRun(CompatCheck):
         finally:Background.post(self,con.WM_MBUTTONUP,0,lp,True)
         self.hold(.55)
     def ring(self,n=5):
-        for j in range(n):
-            v=self.direction(self.grab())
-            if v and v[0]>=44:return v
-            self.hold(.08)
-        return v
+        from oksp_signals import hunt_ring
+        return hunt_ring(self,n)
     def lens(self,n):
         self.world()
         self.button('R',True)

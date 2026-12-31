@@ -149,8 +149,10 @@ def step_over(c,keys):
     c.hold(.68)
 def walk(c,j,kind):
     read_world(c)
+    import field_runner
+    field_runner.ready(c)
     here=reliable(c)
-    if kind=='wolf' and 3238<here.x<3295 and 915<here.y<982:
+    if not field_runner.profile().exists() and kind=='wolf' and 3238<here.x<3295 and 915<here.y<982:
         c.world()
         c.tap('2',.1)
         c.hold(.85)
@@ -296,6 +298,8 @@ def scan_wolves(c,j):
     if not exploring(a):
         j.move('wolf_fight','检测到场景变化，等待核实战斗')
         return
+    from field_runner import ready
+    ready(c)
     here=reliable(c)
     ensure(math.dist((here.x,here.y),j.data['destination'])<103,'偏离狼人聚集区，停止探查')
     if math.dist(WOLF,j.data['destination'])<23:
@@ -595,6 +599,8 @@ def claim_trial(c,j):
             j.move('trial_reward','恢复已打开的领奖页')
             return
     return_to_field(c)
+    from field_runner import ready
+    ready(c)
     here=reliable(c)
     ensure(math.dist((here.x,here.y),FIRE)<105,'已离开燃烧实验')
     for _ in range(10):

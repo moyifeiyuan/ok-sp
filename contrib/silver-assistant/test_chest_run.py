@@ -73,7 +73,7 @@ class ChestTests(MapCase):
             plan.assert_called_once()
     def test_not_moving(self):
         c=MagicMock()
-        with patch.object(cr,'position',return_value=cr.point(260,205)),patch.object(cr,'step_over') as jump:
+        with patch.object(cr,'position',return_value=cr.point(260,205)),patch.object(cr,'words',return_value=[]),patch.object(cr,'step_over') as jump:
             with self.assertRaises(cr.Collision):
                 cr.follow(c,self.m,cr.point(260,205),{},[self.m])
             jump.assert_called_once()
@@ -167,6 +167,53 @@ class ChestTests(MapCase):
             self.assertIn('1/1',result)
             move.assert_not_called()
         c.tap.assert_called_once_with('F')
+        self.assertEqual(progress()[self.m.id],'已确认')
+    def test_late_receipt_and_no_duplicate_tap(self):
+        d=cr.resume_report(self.at,1,[self.m.id],'delay')
+        c=MagicMock()
+        c.grab.return_value=np.zeros((1080,1920,3),np.uint8)
+        expected={'晶体':5,'盎司':1000}
+        self.assertGreaterEqual(cr.RECEIPT_TIMES[-2],5.5)
+        self.assertTrue({1.75,2.4,3.1,3.9}.issubset(cr.RECEIPT_TIMES))
+        with patch.object(cr,'opening',return_value=True),patch.object(cr,'read_prompt',return_value=None),patch.object(
+                cr,'toast',side_effect=[{}]*(len(cr.RECEIPT_TIMES)-2)+[expected,expected]):
+            cr.verify_chest(c,self.m,self.f,d)
+        c.tap.assert_called_once_with('F')
+        self.assertEqual(d['receipts'][self.m.id],expected)
+        self.assertEqual(c.grab.call_count,len(cr.RECEIPT_TIMES))
+
+    def test_separated_receipts_cannot_confirm(self):
+        row={'晶体':5,'盎司':1000}
+        blank={'无奖励栏':1}
+        for sequence in ([row,blank,row],[{'晶体':5},blank,row,row],[row,row,blank,row]):
+            with patch.object(cr,'toast',side_effect=sequence):
+                self.assertFalse(cr.proof([None]*len(sequence)))
+        with patch.object(cr,'toast',side_effect=[{},row,row,{}]):
+            self.assertEqual(cr.proof([None]*4),row)
+
+    def test_late_conflict_keeps_evidence(self):
+        d=cr.resume_report(self.at,1,[self.m.id],'conflict')
+        c=MagicMock()
+        c.grab.return_value=np.zeros((1080,1920,3),np.uint8)
+        ok={'晶体':5,'盎司':1000}
+        with patch.object(cr,'opening',return_value=True),patch.object(cr,'read_prompt',return_value=None),patch.object(
+                cr,'toast',side_effect=[ok]*(len(cr.RECEIPT_TIMES)-1)+[{'晶体':10}]):
+            with self.assertRaises(Stop):cr.verify_chest(c,self.m,self.f,d)
+        c.tap.assert_called_once_with('F')
+        self.assertEqual(d['pending'],self.m.id)
+        self.assertEqual(progress()[self.m.id],'待核验')
+
+    def test_review_legacy_and_damaged_crops(self):
+        folder=self.world/'开箱凭据'
+        folder.mkdir()
+        d=cr.resume_report(self.at,1,[self.m.id],'legacy')
+        d['pending']=self.m.id
+        mark(self.m.id,'待核验')
+        for n,m,kind,success in ((4,3,np.uint8,False),(8,8,np.uint8,False),(4,4,np.int16,False),(4,4,np.uint8,True)):
+            np.savez_compressed(folder/(self.m.id+'.npz'),ticket='legacy',
+                                right=np.zeros((n,545,377,3),kind),prompt=np.zeros((m,332,575,3),kind))
+            with patch.object(cr,'toast',return_value={'晶体':5,'盎司':1000}),patch.object(cr,'read_prompt',return_value=None):
+                self.assertEqual(cr.replay(self.m,d),success)
         self.assertEqual(progress()[self.m.id],'已确认')
     def test_damaged_receipt(self):
         d=cr.resume_report(self.at,1,[],'t')

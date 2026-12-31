@@ -1,5 +1,6 @@
 """Restart from a verified game frame after a temporary input interruption."""
 import time,threading
+from contextlib import contextmanager
 from client import Stop,gui,con,down
 from daily_survey import SurveyCancel
 from session_start import game
@@ -96,6 +97,18 @@ class TaskReader(DailyRun):
                 return CompatCheck.begin(self)
             self.sleep(.07)
         raise Stop('指针或遮挡窗口不稳定，暂停点击')
+    @contextmanager
+    def scene_interval(self):
+        """Pair both existing background notifications without shifting the game."""
+        if self.aligning or self.placement or self.on_commit:raise Stop('还有未结束的点击')
+        self.aligning=True
+        try:
+            self._anchor()
+            with self._tab_app(),self.interval():
+                self.world()
+                yield
+        finally:self.aligning=False
+
     def press_ui(self,a,xy,name,check=None):
         self.aligning=True
         try:

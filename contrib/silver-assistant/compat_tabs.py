@@ -5,10 +5,11 @@ References and test cases are recorded in the local background-click report.
 from contextlib import contextmanager
 from client import Stop,gui,api,con,down,win32process
 from tab_check import (TabCheck,checked,labels,capture_state,_thread_state,identify,exploring,
-                       DAILY,TRAIN,TARGET,steady,press_evidence,validate_switch,BUTTONS)
+                       DAILY,TRAIN,TARGET,steady,steady_hover,press_evidence,validate_switch,BUTTONS)
 from background import packed
 from bg_pointer import same_game,unchanged,stable,menu,is_gift
 from menu_shield import align
+from bg_probe import PressUnconfirmed
 
 def foreground_state():
     current=gui.GetForegroundWindow()
@@ -70,10 +71,47 @@ class CompatCheck(TabCheck):
         self.hold(.18)
         state=capture_state(self)
         self.log('已核实前台、键盘焦点及桌面指针位置未变')
-        if state[0]:raise Stop('游戏还在捕获鼠标，未继续')
+        if state[0]:
+            # Only after this interval started with NO capture and sent its
+            # normal inactive notification. Never repeat the scene action.
+            self.guard_pointer()
+            if (same_game(self) and gui.GetForegroundWindow()==self.front
+                    and capture_state(self)[0]):
+                self.notify_menu(False)
+                self.hold(.18)
+                self.guard_pointer()
+            if capture_state(self)[0]:raise Stop('游戏还在捕获鼠标，未继续')
+            raise Stop('已解除游戏残留鼠标捕获，停止本次操作')
+    @contextmanager
+    def _tab_app(self):
+        # Tab checks and observation strafing pair application-state notifications.
+        # No desktop activation or global input. Always pair with the original HWND.
+        self.guard_pointer()
+        tid=win32process.GetWindowThreadProcessId(self.front)[0]
+        if not tid or gui.GetForegroundWindow()!=self.front:raise Stop('前台窗口变化')
+        try:
+            self._app_message(True,tid)
+            self.hold(.18)
+            yield
+        finally:
+            if same_game(self) and gui.GetForegroundWindow()!=self.hwnd:
+                self._app_message(False,tid)
+
+    def _app_message(self,active,tid):
+        if active:self.guard_pointer()
+        if not same_game(self):raise Stop('游戏窗口变化')
+        front=gui.GetForegroundWindow()
+        if not front or win32process.GetWindowThreadProcessId(front)[1]==self.pid:
+            raise Stop('前台窗口变化，停止菜单通知')
+        try:gui.PostMessage(self.hwnd,con.WM_ACTIVATEAPP,int(active),tid)
+        except gui.error as exc:raise Stop('游戏未收到菜单通知') from exc
+
     def click_tab(self,a,source,dest):
         if (source,dest) not in ((DAILY,TRAIN),(TRAIN,DAILY)):raise Stop('只允许校验相邻页签')
         self.guard_pointer()
+        if any(getattr(self,'borders',())):
+            with self._tab_app():
+                return self._click(a,TARGET[dest],dest,lambda b:steady_hover(a,b,source,dest))
         return self._click(a,TARGET[dest],dest,lambda b:steady(a,b,source))
 
     def align_reward(self,a,p,w):
@@ -92,6 +130,11 @@ class CompatCheck(TabCheck):
         x,y=self.point(point)
         lp=packed(x,y)
         with self.interval(),align(self,a,point):
+            if any(getattr(self,'borders',())):
+                # Let the decorated client finish moving before sampling hover.
+                self.hold(.10)
+                self.post(con.WM_MOUSEMOVE,0,lp)
+                self.hold(.065)
             self.post(con.WM_MOUSEMOVE,con.MK_LBUTTON,lp)
             self.hold(.012)
             b=self.frames.next(self.check,.5)
@@ -101,13 +144,22 @@ class CompatCheck(TabCheck):
                 raise Stop('目标未被遮挡，未点击')
             self.log(f'目标已遮挡并对齐，向后台游戏发送一次左键「{name}」')
             self.guard_pointer()
-            self.post(con.WM_LBUTTONDOWN,con.MK_LBUTTON,lp)
+            release=False
             try:
+                try:
+                    self.post(con.WM_LBUTTONDOWN,con.MK_LBUTTON,lp)
+                except PressUnconfirmed:
+                    # A timeout can happen after the game handled the press.
+                    release=True
+                    raise
+                release=True
                 self.hold(.095)
                 held=self.frames.next(self.check,.5)
                 captured,_=capture_state(self)
             finally:
-                self.post(con.WM_LBUTTONUP,0,lp,True)
+                if release:
+                    try:self.post(con.WM_LBUTTONUP,0,lp,True)
+                    except Stop as exc:raise Stop('左键复位失败，停止任务') from exc
             self.hold(.28)
             pressed=press_evidence(b,held,name) if name in TARGET else False
             if capture_state(self)[0]:raise Stop('捕获未解除，停止测试')

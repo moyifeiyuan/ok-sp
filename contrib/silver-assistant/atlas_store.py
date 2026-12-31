@@ -42,8 +42,11 @@ class Point:
     pin:str
     seq:int
     photo:str
+    access:str=''
+    unlock_marker:bool|None=None  # True 有解锁字段，False 表中未标明，None 未匹配资料
     @property
     def kind(self):
+        if self.item=='material':return '采集物'
         if self.item in CHESTS:return '宝箱'
         if self.item in PUZZLES:return '解谜'
         if self.item=='explore_pin':return '图钉'
@@ -55,6 +58,17 @@ NAMES={'chest_white':'基础宝箱','Chest_Medium':'精工宝箱','chest_gold':'
        'chest_festive':'节庆宝箱','chest_sky':'空中宝箱','explore_grid':'电网','explore_doorlock':'电门','explore_wallgame':'墙壁游戏',
        'explore_cell':'失控电胞','explore_scene':'街景','explore_calibrate':'校准','explore_restart':'重启',
        'explore_repair':'修复','explore_pin':'自选目标','landmark':'地标','poi':'兴趣点'}
+# These categories are for indexing. They cannot grant movement or interaction.
+EXTRAS = {
+    'sp_1':'宝物线索', 'sp_6':'小型谜题', 'sp_17':'遗失包裹', 'sp_18':'邮筒',
+    'sp_21':'文件与笔记', 'sp_22':'图片', 'sp_60':'旧闻', 'sp_64':'证据', 'sp_102':'街头传闻',
+}
+
+
+def included(m):
+    return m.kind in ('宝箱','解谜') or m.item in EXTRAS or m.item == 'explore_pin' and m.id.startswith('SP')
+
+
 class Atlas:
     def __init__(self):
         self.layers={'surface':('地面',6144,4096,BASE/'assets/map.png')}
@@ -74,7 +88,14 @@ class Atlas:
             self.db[key]=Point(key,row['item'],row['name'],str(row['map_id']),x,y,row['z'],
                     'surface','位置来自本机资料表，地标和兴趣点仅供查图。','',True,'',0,'')
         from point_import import load_points
-        for row in load_points(meta):
+        from safe_clues import lookup
+        from dataclasses import replace
+        points=load_points(meta)
+        from point_import import load_clues,load_access,load_chest_hints,ACCESS_LABELS
+        chests=load_chest_hints(points,REV) if points else {}
+        access=load_access() if points else {}
+        hints=load_clues() if points else {}
+        for row in points:
             ident=row['id']
             if not re.fullmatch('SP[0-9]{1,15}',ident) or ident in self.db:raise ValueError('点位编号冲突')
             item=row['item']
@@ -82,6 +103,18 @@ class Atlas:
             self.db[ident]=Point(ident,item,row['name'],row['zone'],row['x'],row['y'],None,'surface',
                  '地面参考点，未标明高度。' if not row['uncertain'] else '只供查图，未核准自动走位。','',
                  row['uncertain'],'',0,'')
+            if ident in access:
+                self.db[ident]=replace(self.db[ident],access=access[ident],note='点位备注提示'+ACCESS_LABELS[access[ident]]+'，需核对现场。')
+            if ident in chests and item in SIMPLE:
+                m=self.db[ident]
+                z,marker=chests[ident]
+                note=m.note if m.access or m.uncertain else '宝箱高度来自本机资料，角色楼层仍需核实。'
+                note+=('有解锁条件，自动巡查跳过。' if marker else '资料未标明解锁条件，需现场确认。')
+                self.db[ident]=replace(m,z=z,unlock_marker=marker,note=note)
+            if ident in hints and item=='chest_safe' and not row['uncertain']:
+                m=replace(self.db[ident],code=hints[ident])
+                clue=lookup(m,REV)
+                self.db[ident]=replace(m,note=clue['hint'] if clue else '本机点位表提供的游戏谜题提示，需核对现场。')
     def pin(self,x,y):
         if not self.available:raise ValueError('请先导入本机地图包')
         if type(x)!=int or type(y)!=int or not (0<=x<6144 and 0<=y<4096):raise ValueError('目标越界')
@@ -96,8 +129,15 @@ class Atlas:
         if not isinstance(key,str) or key not in self.db:raise ValueError('未知目标')
         return self.db[key]
     def around(self,x,y,kind='全部',zone='全部',layer='surface',hide=(),query='',route=False):
+        import material_map
+        if kind in material_map.KINDS:
+            points=material_map.overlay(self).values()
+            rows=[m for m in points if layer in ('全部',m.floor) and zone in ('全部',m.zone)
+                  and material_map.matches(m,kind) and m.id not in hide
+                  and query.lower() in (m.id+' '+m.name+' '+m.note).lower()]
+            return sorted(rows,key=lambda m:(m.dist(x,y),m.id))
         rows=[m for m in self.db.values() if (layer in ('全部',m.floor)) and (zone in ('全部',m.zone)) and
-            (kind in ('全部',m.kind,m.name) or (kind=='密码' and m.code) or (kind=='普通箱' and m.item in SIMPLE)) and
+            (kind in ('全部',m.kind,m.name) or (kind=='收集' and included(m)) or (kind=='密码' and m.code) or (kind=='普通箱' and m.item in SIMPLE)) and
             m.id not in hide and query.lower() in (m.id+' '+m.name+' '+m.zone+' '+m.note+' '+m.pin).lower()]
         return sorted(rows,key=lambda m:(m.pin or 'ZZZZ',m.seq,m.id) if route else (m.dist(x,y),m.id))
 def progress():
@@ -117,8 +157,9 @@ def import_done(path,db):
     body=json.loads(Path(path).read_text(encoding='utf-8-sig'))
     if not isinstance(body,dict) or body.get('__mapRev')!=REV:
         raise ValueError('进度与当前本机底图版本不匹配')
-    done={i:'已确认' for i in db if body.get(i) is True}
-    write_json(WORLD/'进度.json',progress()|done)
+    current=progress()
+    done={i:'已确认' for i in db if body.get(i) is True and current.get(i) not in ('待核验','操作待定')}
+    write_json(WORLD/'进度.json',current|done)
     return len(done)
 def export_done(path,db):
     write_json(path,{'__mapRev':REV,**{k:True for k,v in progress().items() if v=='已确认' and k in db}})

@@ -1,5 +1,6 @@
 """Explicit local operations. The map supplies data, never commands."""
 from dataclasses import replace
+import numpy as np
 from atlas_store import DATA,SIMPLE,progress,mark
 from atlas_walk import go,remember
 from client import Stop
@@ -24,7 +25,7 @@ def walk_path(c,m,loc,points):
 
 def chest_prompt(p,m):
     p.guard()
-    if m.item not in SIMPLE or p.any('是否','确认','确定','花费','消耗','支付','钥匙','对话','战斗','交谈','解锁','挑战','兑换','开启条件','购买'):
+    if m.item not in SIMPLE or p.any('是否','确认','确定','花费','消耗','支付','钥匙','对话','战斗','交谈','解锁','挑战','兑换','开启条件','购买','钩索','升跃装置'):
         return
     keys=[w for w in p.items if w.s=='F' and w.score>=.83 and 914<=w.x<=1180 and 450<=w.y<=699]
     labels={verb+n for n in (m.name,'宝箱') for verb in ('打开','开启')}
@@ -41,10 +42,18 @@ def receipt(p):
 def open_once(c,m,loc):
     if m.item not in SIMPLE or not m.walkable:raise Stop('仅支持基础、精工、珍藏宝箱')
     if progress().get(m.id)!='到附近':raise Stop('进度未满足一次交互条件')
-    prior=None
+    from gate_route import near_panel
+    def check_position(frame):
+        if not exploring(frame):raise Stop('开箱前画面变化')
+        f=loc.fix(frame)
+        if not f.distance(m)<=7:raise Stop('未保持在目标附近')
+        if near_panel(f,m):raise Stop('隔门相邻，未确认通行，未交互')
+    prior=last=None
     for _ in range(2):
         a=c.grab()
-        if not exploring(a) or loc.fix(a).distance(m)>7:raise Stop('未保持在目标附近')
+        check_position(a)
+        if last is not None and np.array_equal(a[:1000],last[:1000]):raise Stop('开箱画面没有更新')
+        last=a
         # Inspect a small region first. Read the full UI only when the prompt matches.
         found=chest_prompt(Page(words(a,(895,408,1480,742),1.8)),m)
         if not found:raise Stop('未读到唯一的 F 和开箱提示，未交互。请检查高度或前置机关')
@@ -53,20 +62,26 @@ def open_once(c,m,loc):
         prior=found
     full=Page(words(a))
     full.guard()
-    if full.any('消耗','购买','确认','使用钥匙','花费','已获得','是否','需要钥匙','领取','对话','获得物品','获得奖励'):
+    if full.any('消耗','购买','确认','使用钥匙','花费','已获得','是否','需要钥匙','领取','对话','获得物品','获得奖励','交谈','钩索','升跃装置'):
         raise Stop('画面中有其他操作提示，未按键')
     b=c.grab()
-    if not exploring(b) or loc.fix(b).distance(m)>7 or not all(same_spot(a,b,w.point,12 if i==0 else 36,11) for i,w in enumerate(prior)):
+    check_position(b)
+    if np.array_equal(a[:1000],b[:1000]) or not all(same_spot(a,b,w.point,12 if i==0 else 36,11) for i,w in enumerate(prior)):
         raise Stop('开箱前画面变化')
+    if progress().get(m.id)!='到附近':raise Stop('开箱状态已有变化')
     c.guard_pointer()
     mark(m.id,'操作待定')
     c.tap('F')
     c.hold(1.)
-    for _ in range(2):
-        _,p=c.read()
-        if not receipt(p):
+    previous=b
+    for i in range(2):
+        if i:c.hold(.16)
+        frame,p=c.read()
+        if (not receipt(p) or not isinstance(frame,np.ndarray) or frame.shape!=(1080,1920,3)
+                or frame.dtype!=np.uint8 or np.array_equal(previous[:1000],frame[:1000])):
             mark(m.id,'待核验')
             return '已发送一次 F，未见稳定奖励回执。请手动核验，暂停重试'
+        previous=frame
     mark(m.id,'已确认')
     return '两帧均有奖励回执，已记为完成。停在回执页'
 
@@ -92,15 +107,20 @@ def preselect(c):
     c.press_ui(a,(x,y),'预选普通经验材料 × 1',verify)
     return '已发一次预选点击。请回游戏核对角色、材料数量与盎司，每次升级由你确认'
 
-def operate(c,op,at,ident,points):
+def operate(c,op,at,ident,points,*,ticket=None):
     if op=='book':return preselect(c)
     from atlas_cv import Locator
     if op not in ('walk','locate','liquid','chest'):raise Stop('不支持的任务')
     loc=Locator()
     if op=='locate':
-        f=loc.stable(c)
-        remember(f)
-        return f'地面 {f.x:.0f}, {f.y:.0f}   匹配点 {f.count}   误差 {f.error:.2f} px'
+        from oksp_signals import describe
+        from collect_view import report
+        f,cue,prompt=loc.stable(c,with_cue=True)
+        observation=report(at,f,cue,prompt)
+        remember(f,nearby=cue,observation=observation,ticket=ticket)
+        detail='   现场 F · '+prompt if observation else ''
+        if cue.get('hook_prompt'):detail+='   看见钩索提示，未确认落点'
+        return f'地面 {f.x:.0f}, {f.y:.0f}   匹配点 {f.count}   误差 {f.error:.2f} px   '+describe(cue)+detail
     m=at.db[ident]
     if op=='liquid' and not can_hold(m):raise Stop('该点不支持液银试抓')
     if op=='chest' and m.item not in SIMPLE:raise Stop('选中的点不支持自动开箱')
@@ -117,8 +137,10 @@ def near_for_hold(m,a,loc):
     if not can_hold(m):
         raise Stop('仅用于地面普通箱和解谜点')
     if progress().get(m.id) in ('操作待定','待核验','已确认'):raise Stop('请先核验上次结果')
+    from gate_route import near_panel
     pos=loc.fix(a)
-    if pos.distance(m)>8:raise Stop('请先接近至 8 图像素内，并对准目标')
+    if near_panel(pos,m):raise Stop('隔门相邻，未尝试抓取')
+    if not pos.distance(m)<=8:raise Stop('请先接近至 8 图像素内，并对准目标')
     return pos
 
 def check_view(a,b):
